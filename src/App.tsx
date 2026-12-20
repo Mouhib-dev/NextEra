@@ -394,6 +394,7 @@ function GlobalSearchResults({
   onOpenProduct,
   onOpenPost,
   onOpenHashtag,
+  onOpenAccount,
 }: {
   locale: Locale
   category: SearchCategory
@@ -408,6 +409,7 @@ function GlobalSearchResults({
   onOpenProduct: (product: SearchProduct) => void
   onOpenPost: (post: PostItem) => void
   onOpenHashtag: (hashtag: string) => void
+  onOpenAccount?: (userId: string) => void
 }) {
   const categories: SearchCategory[] = ['all', 'accounts', 'products', 'videos']
   const shownAccounts = category === 'all' || category === 'accounts'
@@ -456,17 +458,19 @@ function GlobalSearchResults({
                 const isFollowing = followedUserIds.includes(account.id)
                 return (
                   <div className="flex min-w-0 items-center gap-2 rounded-lg p-2 hover:bg-[var(--app-surface)]" key={account.id}>
-                    <img alt="" className="size-10 shrink-0 rounded-full object-cover" src={account.avatar} />
-                    <div className="min-w-0 flex-1">
-                      <p className="flex min-w-0 items-center gap-1 text-sm font-semibold">
-                        <span className="truncate">{account.storeName ?? account.name}</span>
-                        {account.isVerified && <BadgeCheck aria-label={copy.verified} className="shrink-0 text-[#3B82F6]" fill="currentColor" size={14} />}
-                      </p>
-                      <p className="truncate text-xs text-[var(--app-muted)]">
-                        {account.storeName ? `${copy.store} · ` : `${copy.creator} · `}@{account.handle}
-                        {account.wilayaLabel ? ` · ${account.wilayaLabel}` : ''}
-                      </p>
-                    </div>
+                    <button className="flex min-w-0 flex-1 items-center gap-2 text-left" onClick={() => onOpenAccount?.(account.id)} type="button">
+                      <img alt="" className="size-10 shrink-0 rounded-full object-cover" src={account.avatar} />
+                      <div className="min-w-0 flex-1">
+                        <p className="flex min-w-0 items-center gap-1 text-sm font-semibold">
+                          <span className="truncate">{account.storeName ?? account.name}</span>
+                          {account.isVerified && <BadgeCheck aria-label={copy.verified} className="shrink-0 text-[#3B82F6]" fill="currentColor" size={14} />}
+                        </p>
+                        <p className="truncate text-xs text-[var(--app-muted)]">
+                          {account.storeName ? `${copy.store} · ` : `${copy.creator} · `}@{account.handle}
+                          {account.wilayaLabel ? ` · ${account.wilayaLabel}` : ''}
+                        </p>
+                      </div>
+                    </button>
                     {account.isCurrentUser ? (
                       <span className="shrink-0 text-xs text-[var(--app-muted)]">{copy.you}</span>
                     ) : (
@@ -570,6 +574,7 @@ function App() {
   const [publicProfiles, setPublicProfiles] = useState<PublicProfile[]>([])
   const [authProfile, setAuthProfile] = useState<PublicProfile | null>(null)
   const [followedUserIds, setFollowedUserIds] = useState<string[]>([])
+  const [selectedViewingProfileId, setSelectedViewingProfileId] = useState<string | null>(null)
   const [selectedSearchProduct, setSelectedSearchProduct] = useState<SearchProduct | null>(null)
   const [activeChatThread, setActiveChatThread] = useState<ChatThread | null>(null)
   const [feedRefreshKey, setFeedRefreshKey] = useState(0)
@@ -1203,17 +1208,17 @@ function App() {
 
   const createPost = async (draft: CreatePostDraft) => {
     if (!authUser) throw new Error('Sign in before publishing a post.')
-    const bucket = supabase.storage.from('post-media')
+    const bucket = supabase.storage.from('media')
     const uploadedPaths: string[] = []
     let postCreated = false
     try {
       const mediaUrls: string[] = []
       for (const [index, file] of draft.files.entries()) {
-        const extension = file.name.split('.').pop()?.replace(/[^a-zA-Z0-9]/g, '') || 'media'
-        const path = `${authUser.id}/${crypto.randomUUID()}-${index}.${extension}`
+        const extension = file.name.split('.').pop()?.replace(/[^a-zA-Z0-9]/g, '') || 'jpg'
+        const path = `${authUser.id}/${Date.now()}-${index}.${extension}`
         const { error: uploadError } = await bucket.upload(path, file, {
           contentType: file.type,
-          upsert: false,
+          upsert: true,
         })
         if (uploadError) throw uploadError
         uploadedPaths.push(path)
@@ -1320,6 +1325,7 @@ function App() {
     section?: 'preferences' | 'coins' | 'rewards',
   ) => {
     if (!requireAccount()) return
+    setSelectedViewingProfileId(null)
     if (section) setSettingsReturnPage(activePage)
     else setActiveSection('profile')
     setProfileSettingsSection(section)
@@ -1367,6 +1373,7 @@ function App() {
 
     if (section === 'profile') {
       if (!requireAccount()) return
+      setSelectedViewingProfileId(null)
       const alreadyActive = activePage === 'profile'
       setActivePage('profile')
       setActiveSection('profile')
@@ -1413,12 +1420,48 @@ function App() {
     setIsGlobalSearchOpen(false)
   }
 
-  const toggleFollowUser = (userId: string) => {
-    setFollowedUserIds((current) =>
-      current.includes(userId)
-        ? current.filter((id) => id !== userId)
-        : [...current, userId],
-    )
+  const toggleFollowUser = async (targetUserId: string) => {
+    if (!authUser || targetUserId === authUser.id) return
+    const isCurrentlyFollowing = followedUserIds.includes(targetUserId)
+    const nextFollowed = isCurrentlyFollowing
+      ? followedUserIds.filter((id) => id !== targetUserId)
+      : [...followedUserIds, targetUserId]
+    setFollowedUserIds(nextFollowed)
+
+    try {
+      if (isCurrentlyFollowing) {
+        await supabase
+          .from('follows')
+          .delete()
+          .eq('follower_id', authUser.id)
+          .eq('following_id', targetUserId)
+      } else {
+        await supabase
+          .from('follows')
+          .insert({
+            follower_id: authUser.id,
+            following_id: targetUserId,
+          })
+        await supabase
+          .from('notifications')
+          .insert({
+            user_id: targetUserId,
+            type: 'follow',
+            title: 'New Follower',
+            body: `@${currentProfile?.username || 'someone'} started following you.`,
+          })
+      }
+    } catch (error) {
+      console.error('Failed to update follow status in Supabase', error)
+      setFollowedUserIds(followedUserIds)
+    }
+  }
+
+  const openUserProfile = (userId: string) => {
+    setSelectedViewingProfileId(userId)
+    setActivePage('profile')
+    setIsGlobalSearchOpen(false)
+    setNavigationNotice('')
   }
 
   const openSearchPost = (post: PostItem) => {
@@ -1626,6 +1669,7 @@ function App() {
           }}
           onOpenPost={openSearchPost}
           onOpenHashtag={openSearchHashtag}
+          onOpenAccount={openUserProfile}
         />
       )}
       <div className="mx-auto flex min-h-[calc(100dvh-7rem)] min-w-0 w-full max-w-full overflow-x-clip pt-28 md:min-h-[calc(100dvh-4rem)] md:pt-16" dir="ltr">
@@ -1659,6 +1703,7 @@ function App() {
               onCreatePost={createPost}
               followedUserIds={followedUserIds}
               onToggleFollowUser={toggleFollowUser}
+              onOpenProfile={openUserProfile}
               onBoostPost={setBoostPostId}
               searchQuery={feedSearchQuery}
               onClearSearch={() => setFeedSearchQuery('')}
@@ -1690,6 +1735,9 @@ function App() {
           {activePage === 'profile' && (
             <ProfilePage
               currentProfile={currentProfile}
+              viewingProfile={publicProfiles.find((p) => p.id === selectedViewingProfileId) ?? null}
+              followedUserIds={followedUserIds}
+              onToggleFollowUser={toggleFollowUser}
               posts={feedPosts}
               availableCoins={availableCoins}
               isVerified={isVerified}
@@ -1700,6 +1748,7 @@ function App() {
               userId={authUser?.id ?? ''}
               currentStoreConfig={currentStoreConfig}
               onOpenStore={() => {
+                setSelectedViewingProfileId(null)
                 setActivePage('profile')
                 setActiveSection('profile')
                 setProfileSettingsSection(undefined)
@@ -1983,7 +2032,7 @@ function AppSidebar({
   const discoverTags = ['#ModeTunisie', '#TechTN', '#Artisanat', '#PromoCOD']
 
   return (
-    <aside className="hidden shrink-0 flex-col px-6 pt-3 md:fixed md:top-16 md:left-0 md:bottom-0 md:flex md:w-60 md:bg-[var(--app-background)]" dir="ltr">
+    <aside className="hidden shrink-0 flex-col justify-between px-6 pt-3 pb-6 md:fixed md:top-16 md:left-0 md:bottom-0 md:flex md:w-60 md:bg-[var(--app-background)]" dir="ltr">
       <nav aria-label={copy.nav.mainNavigation} className="space-y-2">
         {navigation.map(({ icon: Icon, key }) => {
           const label = copy.nav[key]
@@ -2002,7 +2051,7 @@ function AppSidebar({
           )
         })}
       </nav>
-      <div className="absolute bottom-8 left-6 right-6 min-w-0 overflow-hidden rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface)] p-4">
+      <div className="min-w-0 overflow-hidden rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface)] p-4">
         <p className="text-xs font-semibold tracking-[0.12em] text-[var(--app-muted)]">{copy.nav.discover}</p>
         <div className="mt-3 flex flex-wrap gap-1.5">
           {discoverTags.map((tag) => (

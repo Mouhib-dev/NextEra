@@ -62,6 +62,7 @@ type HomePageProps = {
   followedUserIds: string[]
   onToggleFollowUser: (userId: string) => void
   onNavigateProfile: (settingsSection?: 'preferences' | 'coins' | 'rewards') => void
+  onOpenProfile?: (userId: string) => void
   onSpendCoins: (amount: number) => boolean
   onBoostPost: (postId: string) => void
   searchQuery: string
@@ -143,6 +144,7 @@ function HomePage({
   followedUserIds,
   onToggleFollowUser,
   onNavigateProfile,
+  onOpenProfile,
   onSpendCoins,
   onBoostPost,
   searchQuery,
@@ -510,9 +512,9 @@ function HomePage({
               </div>
               {!contentLoading && marketplaceStores.length > 0 && !matchingMarketplaceProducts.length && <p className="py-12 text-center text-sm text-[var(--app-muted)]">{text.noProducts}</p>}
             </section>
-          ) : mainTab === 'following' && followedPosts.length === 0 ? (
+          ) : mainTab === 'following' && followedUserIds.length === 0 ? (
             <section aria-labelledby="following-empty-title" className="m-3 rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface)] p-4 sm:m-0 sm:mt-4 sm:p-6">
-              <h1 className="text-lg font-bold" id="following-empty-title">{followedUserIds.length === 0 ? text.followingEmpty : text.followingNoPosts}</h1>
+              <h1 className="text-lg font-bold" id="following-empty-title">{text.followingEmpty}</h1>
               <p className="mt-2 text-sm leading-6 text-[var(--app-muted)]">{text.followPrompt}</p>
               <h2 className="mt-5 text-sm font-semibold">{text.suggestedCreators}</h2>
               <div className="mt-3 grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
@@ -520,11 +522,13 @@ function HomePage({
                   .filter((creator) => !followedUserIds.includes(creator.id))
                   .map((creator) => (
                     <div className="flex min-w-0 items-center gap-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-background)] p-3" key={creator.id}>
-                      <img alt="" className="size-10 shrink-0 rounded-full object-cover" src={creator.avatarUrl} />
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-semibold">{creator.fullName || creator.username}</p>
-                        <p className="truncate text-xs text-[var(--app-muted)]">@{creator.username}</p>
-                      </div>
+                      <button className="flex min-w-0 flex-1 items-center gap-3 text-left" onClick={() => onOpenProfile?.(creator.id)} type="button">
+                        <img alt="" className="size-10 shrink-0 rounded-full object-cover" src={creator.avatarUrl} />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-semibold">{creator.fullName || creator.username}</span>
+                          <span className="block truncate text-xs text-[var(--app-muted)]">@{creator.username}</span>
+                        </span>
+                      </button>
                       <button
                         className="min-h-9 shrink-0 rounded-lg bg-[#3B82F6] px-3 text-xs font-semibold text-white transition hover:bg-blue-500"
                         onClick={() => onToggleFollowUser(creator.id)}
@@ -540,7 +544,29 @@ function HomePage({
           ) : (
             <>
               {activeTag && <div className="border-b border-[var(--app-border)] px-4 py-3 sm:px-0"><button className="rounded-full border border-[#3B82F6]/40 px-3 py-1.5 text-xs font-semibold text-[#3B82F6]" onClick={() => setActiveTag('')} type="button">{text.reset} · {activeTag} <X className="ml-1 inline" size={13} /></button></div>}
-              {stories.length > 0 && <section aria-label={text.stories} className="min-w-0 w-full max-w-full border-b border-[var(--app-border)] px-4 py-4 sm:px-0">
+              {mainTab === 'following' && followedUserIds.length > 0 && (
+                <section aria-label="Followed accounts" className="min-w-0 w-full max-w-full border-b border-[var(--app-border)] px-4 py-4 sm:px-0">
+                  <h2 className="mb-3 text-xs font-semibold text-[var(--app-muted)]">{text.following}</h2>
+                  <div className="no-scrollbar flex min-w-0 w-full max-w-full gap-4 overflow-x-auto pb-1">
+                    {profiles
+                      .filter((profile) => followedUserIds.includes(profile.id))
+                      .map((followedUser) => (
+                        <button
+                          className="flex shrink-0 flex-col items-center gap-2"
+                          key={followedUser.id}
+                          onClick={() => onOpenProfile?.(followedUser.id)}
+                          type="button"
+                        >
+                          <span className="rounded-full bg-gradient-to-tr from-[#3B82F6] to-sky-300 p-[2px]">
+                            <img alt="" className="size-14 rounded-full border-2 border-[var(--app-background)] object-cover" src={followedUser.avatarUrl} />
+                          </span>
+                          <span className="max-w-16 truncate text-[11px] text-[var(--app-muted)]">{followedUser.fullName.split(' ')[0] || followedUser.username}</span>
+                        </button>
+                      ))}
+                  </div>
+                </section>
+              )}
+              {stories.length > 0 && mainTab !== 'following' && <section aria-label={text.stories} className="min-w-0 w-full max-w-full border-b border-[var(--app-border)] px-4 py-4 sm:px-0">
                 <h2 className="mb-3 text-xs font-semibold text-[var(--app-muted)]">{text.stories}</h2>
                 <div className="no-scrollbar flex min-w-0 w-full max-w-full gap-4 overflow-x-auto pb-1">
                   {stories.map((story) => <button className="flex shrink-0 flex-col items-center gap-2" key={story.id} onClick={() => setSelectedStory(story)} type="button"><span className="rounded-full bg-gradient-to-tr from-[#3B82F6] to-sky-300 p-[2px]"><img alt="" className="size-14 rounded-full border-2 border-[var(--app-background)] object-cover" src={story.author.avatar} /></span><span className="max-w-16 truncate text-[11px] text-[var(--app-muted)]">{story.author.name.split(' ')[0]}</span></button>)}
@@ -675,9 +701,10 @@ type PostCardProps = {
   onSave: () => void
   onCopy: () => void
   onReport: () => void
+  onOpenProfile?: () => void
 }
 
-function PostCard({ post, text, isSponsored, isOwner, isSaved, isPinned, onLike, onComment, onRepost, onGift, onShare, onBoost, onTag, onProduct, onEdit, onDelete, onPin, onSave, onCopy, onReport }: PostCardProps) {
+function PostCard({ post, text, isSponsored, isOwner, isSaved, isPinned, onLike, onComment, onRepost, onGift, onShare, onBoost, onTag, onProduct, onEdit, onDelete, onPin, onSave, onCopy, onReport, onOpenProfile }: PostCardProps) {
   const [photoIndex, setPhotoIndex] = useState(0)
   const [menuOpen, setMenuOpen] = useState(false)
   const commentsCount = post.commentsCount
@@ -686,10 +713,20 @@ function PostCard({ post, text, isSponsored, isOwner, isSaved, isPinned, onLike,
     <article className="min-w-0 w-full max-w-full overflow-x-clip px-4 py-5 sm:px-0" dir="ltr" id={`post-${post.id}`}>
       {post.repostedBy && <p className="mb-3 flex items-center gap-2 pl-1 text-xs text-[var(--app-muted)]"><Repeat2 size={14} />{text.repost}: {post.repostedBy}</p>}
       <header className="flex items-center gap-3">
-        <img alt="" className="size-11 rounded-full object-cover" src={post.author.avatar} />
-        <div className="min-w-0 flex-1"><p className="flex items-center gap-1 text-sm font-bold">{post.author.name}{post.author.isVerified && <BadgeCheck className="text-[#3B82F6]" fill="currentColor" size={15} />}</p><p className="text-xs text-[var(--app-muted)]">@{post.author.handle}</p></div>
-        {isSponsored && <span className="rounded-full bg-[var(--app-surface)] px-2.5 py-1 text-[10px] font-semibold text-[var(--app-muted)]">{text.sponsored}</span>}
-        {isOwner && <button aria-label={text.boost} className="flex min-h-8 shrink-0 items-center gap-1 rounded-full border border-[#3B82F6]/35 px-2.5 text-xs font-semibold text-[#3B82F6] hover:bg-[#3B82F6]/10" onClick={onBoost} type="button"><Zap size={13} />{text.boost}</button>}
+        <button className="flex min-w-0 items-center gap-3 text-left" onClick={onOpenProfile} type="button">
+          <img alt="" className="size-11 shrink-0 rounded-full object-cover" src={post.author.avatar} />
+          <span className="min-w-0">
+            <span className="flex items-center gap-1 text-sm font-bold">
+              <span className="truncate">{post.author.name}</span>
+              {post.author.isVerified && <BadgeCheck className="shrink-0 text-[#3B82F6]" fill="currentColor" size={15} />}
+            </span>
+            <span className="block truncate text-xs text-[var(--app-muted)]">@{post.author.handle}</span>
+          </span>
+        </button>
+        <div className="ml-auto flex items-center gap-2">
+          {isSponsored && <span className="rounded-full bg-[var(--app-surface)] px-2.5 py-1 text-[10px] font-semibold text-[var(--app-muted)]">{text.sponsored}</span>}
+          {isOwner && <button aria-label={text.boost} className="flex min-h-8 shrink-0 items-center gap-1 rounded-full border border-[#3B82F6]/35 px-2.5 text-xs font-semibold text-[#3B82F6] hover:bg-[#3B82F6]/10" onClick={onBoost} type="button"><Zap size={13} />{text.boost}</button>}
+        </div>
         <div className="relative">
           <button aria-label="More" aria-expanded={menuOpen} className="grid size-8 place-items-center text-[var(--app-muted)] hover:text-[var(--app-text)]" onClick={() => setMenuOpen((open) => !open)} type="button"><MoreHorizontal size={19} /></button>
           {menuOpen && <div className="absolute right-0 top-9 z-20 min-w-48 rounded-xl border border-[var(--app-border)] bg-[var(--app-background)] p-1 shadow-xl" role="menu">

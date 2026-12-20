@@ -56,6 +56,7 @@ const panelClass =
 function ProfilePage({
   locale,
   currentProfile,
+  viewingProfile,
   posts,
   onLogout,
   onCloseSettings,
@@ -92,9 +93,12 @@ function ProfilePage({
   onThemeChange,
   theme,
   onAvatarUpdate,
+  followedUserIds = [],
+  onToggleFollowUser,
 }: {
   locale: Locale
   currentProfile: PublicProfile | null
+  viewingProfile?: PublicProfile | null
   posts: PostItem[]
   onLogout: () => void
   onCloseSettings?: () => void
@@ -131,11 +135,16 @@ function ProfilePage({
   onThemeChange: (theme: Theme) => void
   theme: Theme
   onAvatarUpdate?: (newAvatarUrl: string) => void
+  followedUserIds?: string[]
+  onToggleFollowUser?: (userId: string) => void
 }) {
-  const isOwner = true
+  const targetProfile = viewingProfile ?? currentProfile
+  const isOwner = !viewingProfile || viewingProfile.id === userId
+  const profileIsVerified = viewingProfile ? viewingProfile.isVerified : isVerified
+  const profileIsBusiness = viewingProfile ? viewingProfile.isBusiness : isBusiness
   const [tab, setTab] = useState<ContentTab>('videos')
   const [profileTab, setProfileTab] = useState<ProfileTab>('posts')
-  const [isFollowing, setIsFollowing] = useState(false)
+  const isFollowing = targetProfile ? followedUserIds.includes(targetProfile.id) : false
   const [isProfileEditorOpen, setIsProfileEditorOpen] = useState(false)
   const [editFullName, setEditFullName] = useState(currentProfile?.fullName ?? '')
   const [editUsername, setEditUsername] = useState(currentProfile?.username ?? '')
@@ -267,7 +276,7 @@ function ProfilePage({
     }
   }
   const profilePosts: ProfilePost[] = posts
-    .filter((post) => post.author.id === currentProfile?.id)
+    .filter((post) => post.author.id === targetProfile?.id)
     .map((post) => ({
       id: post.id,
       type: post.mediaType,
@@ -277,13 +286,13 @@ function ProfilePage({
       ...(post.viewsCount === undefined ? {} : { views: post.viewsCount }),
     }))
   const profileData = {
-    name: currentProfile?.fullName || currentProfile?.username || '',
-    username: currentProfile?.username ?? '',
-    bio: currentProfile?.bio ?? '',
-    wilaya: currentProfile?.wilaya ?? '',
-    followers: currentProfile?.followers ?? 0,
-    following: currentProfile?.following ?? 0,
-    avatar: currentProfile?.avatarUrl ?? '',
+    name: targetProfile?.fullName || targetProfile?.username || '',
+    username: targetProfile?.username ?? '',
+    bio: targetProfile?.bio ?? '',
+    wilaya: targetProfile?.wilaya ?? '',
+    followers: targetProfile?.followers ?? 0,
+    following: targetProfile?.following ?? 0,
+    avatar: targetProfile?.avatarUrl ?? '',
     hasActiveStory: Boolean(storyImage),
     posts: profilePosts,
   }
@@ -292,7 +301,7 @@ function ProfilePage({
   )
   const totalLikes = profileData.posts.reduce((total, post) => total + post.likes, 0)
   const storyUrl = storyImage ?? profileData.posts[0]?.image ?? profileData.avatar
-  const visibleProfileTab: ProfileTab = isBusiness && isOwner ? profileTab : 'posts'
+  const visibleProfileTab: ProfileTab = profileIsBusiness && isOwner ? profileTab : 'posts'
   const giftName = (name: string) => {
     const names: Record<string, string> = {
       'Arabic Coffee': copy.gift.arabicCoffee,
@@ -487,7 +496,7 @@ function ProfilePage({
                     <h2 className="text-left text-xl font-bold sm:text-2xl" dir="ltr">
                       {profileData.name}
                     </h2>
-                    {isVerified && (
+                    {profileIsVerified && (
                       <span
                         aria-label={copy.profile.verified}
                         className="inline-grid size-[19px] place-items-center rounded-full bg-[#3B82F6] text-white"
@@ -556,7 +565,11 @@ function ProfilePage({
                       <>
                         <button
                           className={`min-h-10 rounded-xl px-5 text-sm font-semibold transition ${isFollowing ? 'border border-[var(--app-border)] bg-[var(--app-background)]' : 'bg-[#3B82F6] text-white hover:bg-blue-500'}`}
-                          onClick={() => setIsFollowing((value) => !value)}
+                          onClick={() => {
+                            if (targetProfile && onToggleFollowUser) {
+                              onToggleFollowUser(targetProfile.id)
+                            }
+                          }}
                           type="button"
                         >
                           {isFollowing ? (
