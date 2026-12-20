@@ -15,6 +15,7 @@ import {
   Zap,
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
+import { TUNISIAN_WILAYAS, WILAYA_LABELS } from '../data/tunisiaData'
 import { sanitizeUserInput } from '../utils/sanitizeUserInput'
 import SettingsModal from '../components/SettingsModal'
 import MerchantStoreBuilder from '../components/store/MerchantStoreBuilder'
@@ -135,6 +136,52 @@ function ProfilePage({
   const [tab, setTab] = useState<ContentTab>('videos')
   const [profileTab, setProfileTab] = useState<ProfileTab>('posts')
   const [isFollowing, setIsFollowing] = useState(false)
+  const [isProfileEditorOpen, setIsProfileEditorOpen] = useState(false)
+  const [editFullName, setEditFullName] = useState(currentProfile?.fullName ?? '')
+  const [editUsername, setEditUsername] = useState(currentProfile?.username ?? '')
+  const [editBio, setEditBio] = useState(currentProfile?.bio ?? '')
+  const [editWilaya, setEditWilaya] = useState(currentProfile?.wilaya ?? '')
+
+  useEffect(() => {
+    if (currentProfile) {
+      setEditFullName(currentProfile.fullName ?? '')
+      setEditUsername(currentProfile.username ?? '')
+      setEditBio(currentProfile.bio ?? '')
+      setEditWilaya(currentProfile.wilaya ?? '')
+    }
+  }, [currentProfile])
+
+  const handleSaveProfile = async () => {
+    if (!userId) return
+    const fullName = sanitizeUserInput(editFullName.trim(), 100)
+    const username = sanitizeUserInput(editUsername.trim(), 50)
+    const bio = sanitizeUserInput(editBio.trim(), 300)
+    const wilaya = sanitizeUserInput(editWilaya.trim(), 100)
+
+    const { error } = await supabase
+      .from('profiles')
+      .update({
+        full_name: fullName,
+        username,
+        bio,
+        wilaya,
+      })
+      .eq('id', userId)
+
+    if (error) {
+      setNotice(error.message)
+      return
+    }
+
+    if (currentProfile) {
+      currentProfile.fullName = fullName
+      currentProfile.username = username
+      currentProfile.bio = bio
+      currentProfile.wilaya = wilaya
+    }
+    setIsProfileEditorOpen(false)
+    setNotice(locale === 'FR' ? 'Profil mis à jour avec succès !' : locale === 'AR' ? 'تم تحديث الملف الشخصي بنجاح!' : 'Profile updated successfully!')
+  }
   const [storyImage, setStoryImage] = useState<string | null>(null)
   const [isStoryOpen, setIsStoryOpen] = useState(false)
   const [highlights, setHighlights] = useState<ProfileHighlight[]>([])
@@ -165,7 +212,7 @@ function ProfilePage({
   const isArabicText = (value: string) => /[\u0600-\u06FF]/.test(value)
   const storyInput = useRef<HTMLInputElement>(null)
   const avatarInput = useRef<HTMLInputElement>(null)
-  const [isUploadingAvatar, setIsUploadingAvatar] = useState(false)
+  const [_isUploadingAvatar, setIsUploadingAvatar] = useState(false)
   const [avatarLoadFailed, setAvatarLoadFailed] = useState(false)
 
   const getInitials = (nameOrUsername: string) => {
@@ -493,7 +540,13 @@ function ProfilePage({
                       <>
                         <button
                           className="min-h-10 rounded-xl bg-[#3B82F6] px-5 text-sm font-semibold text-white transition hover:bg-blue-500"
-                          onClick={() => setNotice(copy.profile.profileEditorSoon)}
+                          onClick={() => {
+                            setEditFullName(profileData.name)
+                            setEditUsername(profileData.username)
+                            setEditBio(profileData.bio)
+                            setEditWilaya(profileData.wilaya)
+                            setIsProfileEditorOpen(true)
+                          }}
                           type="button"
                         >
                           {copy.profile.edit}
@@ -718,7 +771,7 @@ function ProfilePage({
           onVerifiedSubscribe={onVerifiedSubscribe}
           onOpenStore={openStoreFromSettings}
           onBusinessModeChange={onBusinessModeChange}
-          onBuyCoins={(amount) => {
+          onBuyCoins={(amount: number) => {
             if (onBuyCoins) onBuyCoins(amount)
             else setLocalAvailableCoins((balance) => balance + amount)
           }}
@@ -777,6 +830,94 @@ function ProfilePage({
                   className="size-9 rounded-full border border-white/60 object-cover"
                   src={profileData.avatar}
                 />
+      {isProfileEditorOpen && (
+        <div
+          className="fixed inset-0 z-[70] grid w-full max-w-full place-items-center overflow-x-clip bg-black/65 p-3 backdrop-blur-sm sm:p-6"
+          onClick={() => setIsProfileEditorOpen(false)}
+        >
+          <section
+            aria-labelledby="profile-editor-title"
+            aria-modal="true"
+            className="max-h-[90dvh] w-full max-w-lg overflow-x-clip overflow-y-auto rounded-2xl border border-[var(--app-border)] bg-[var(--app-background)] p-4 shadow-2xl sm:p-6"
+            onClick={(event) => event.stopPropagation()}
+            role="dialog"
+          >
+            <div className="flex items-center justify-between gap-4">
+              <h2 className="text-lg font-bold" id="profile-editor-title">
+                {copy.profile.edit}
+              </h2>
+              <button
+                aria-label={copy.common.close}
+                className="grid size-9 shrink-0 place-items-center rounded-full text-[var(--app-muted)] hover:bg-[var(--app-surface)]"
+                onClick={() => setIsProfileEditorOpen(false)}
+                type="button"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="mt-4 space-y-4">
+              <label className="block text-left text-sm font-medium">
+                Full Name
+                <input
+                  className="mt-1.5 min-h-11 w-full rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] px-3 text-sm outline-none focus:border-[#3B82F6]"
+                  maxLength={100}
+                  onChange={(event) => setEditFullName(event.target.value)}
+                  value={editFullName}
+                />
+              </label>
+              <label className="block text-left text-sm font-medium">
+                Username
+                <input
+                  className="mt-1.5 min-h-11 w-full rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] px-3 text-sm outline-none focus:border-[#3B82F6]"
+                  maxLength={50}
+                  onChange={(event) => setEditUsername(event.target.value)}
+                  value={editUsername}
+                />
+              </label>
+              <label className="block text-left text-sm font-medium">
+                Bio
+                <textarea
+                  className="mt-1.5 min-h-24 w-full rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3 text-sm outline-none focus:border-[#3B82F6]"
+                  maxLength={300}
+                  onChange={(event) => setEditBio(event.target.value)}
+                  value={editBio}
+                />
+              </label>
+              <label className="block text-left text-sm font-medium">
+                Wilaya
+                <select
+                  className="mt-1.5 min-h-11 w-full rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] px-3 text-sm outline-none focus:border-[#3B82F6]"
+                  onChange={(event) => setEditWilaya(event.target.value)}
+                  value={editWilaya}
+                >
+                  <option value="">Select Wilaya</option>
+                  {TUNISIAN_WILAYAS.map((wilaya, index) => (
+                    <option key={wilaya} value={WILAYA_LABELS[locale][index]}>
+                      {WILAYA_LABELS[locale][index]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div className="mt-6 flex justify-end gap-2">
+              <button
+                className="min-h-10 rounded-xl border border-[var(--app-border)] px-4 text-sm font-semibold"
+                onClick={() => setIsProfileEditorOpen(false)}
+                type="button"
+              >
+                {copy.common.cancel}
+              </button>
+              <button
+                className="min-h-10 rounded-xl bg-[#3B82F6] px-4 text-sm font-semibold text-white transition hover:bg-blue-500"
+                onClick={handleSaveProfile}
+                type="button"
+              >
+                {copy.highlights.save}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
                 <span className="text-sm font-semibold">
                   {profileData.username}
                 </span>

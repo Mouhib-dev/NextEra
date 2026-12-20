@@ -520,10 +520,10 @@ function HomePage({
                   .filter((creator) => !followedUserIds.includes(creator.id))
                   .map((creator) => (
                     <div className="flex min-w-0 items-center gap-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-background)] p-3" key={creator.id}>
-                      <img alt="" className="size-10 shrink-0 rounded-full object-cover" src={creator.avatar} />
+                      <img alt="" className="size-10 shrink-0 rounded-full object-cover" src={creator.avatarUrl} />
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-semibold">{creator.name}</p>
-                        <p className="truncate text-xs text-[var(--app-muted)]">@{creator.handle}</p>
+                        <p className="truncate text-sm font-semibold">{creator.fullName || creator.username}</p>
+                        <p className="truncate text-xs text-[var(--app-muted)]">@{creator.username}</p>
                       </div>
                       <button
                         className="min-h-9 shrink-0 rounded-lg bg-[#3B82F6] px-3 text-xs font-semibold text-white transition hover:bg-blue-500"

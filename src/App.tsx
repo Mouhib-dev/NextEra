@@ -645,7 +645,7 @@ function App() {
       products: [],
       announcementText: '',
       deliveryPrice: 0,
-      deliveryScope: 'ALL_24',
+      deliveryScope: 'ALL_24' as const,
       allowedWilayas: [...TUNISIAN_WILAYAS],
     },
     [authUser?.id, merchantStores],
@@ -2004,7 +2004,7 @@ function AppSidebar({
       </nav>
       <div className="absolute bottom-8 left-6 right-6 min-w-0 overflow-hidden rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface)] p-4">
         <p className="text-xs font-semibold tracking-[0.12em] text-[var(--app-muted)]">{copy.nav.discover}</p>
-        <div className="mt-3 grid grid-cols-2 gap-2">
+        <div className="mt-3 flex flex-wrap gap-1.5">
           {discoverTags.map((tag) => (
             <button
               className="min-w-0 truncate rounded-lg border border-[var(--app-border)] px-2 py-2 text-left text-[10px] font-semibold text-[var(--app-text)] transition hover:border-[#3B82F6]/50 hover:text-[#3B82F6]"
