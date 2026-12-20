@@ -1073,38 +1073,66 @@ function App() {
     return false
   }
 
-  const openChatThread = (
-    storeConfig: StoreConfig,
-    product: StoreProduct,
-    initialMessage: string,
-  ) => {
-    if (!requireAccount()) return
-    if (
-      storeConfig.merchantId === authUser?.id ||
-      !merchantStores.some((store) => store.merchantId === storeConfig.merchantId)
-    ) {
-      recordDiagnostic('failed-action', 'Chat is available only for merchants with a Supabase store account.', 'info')
-      setNavigationNotice(locale === 'FR'
-        ? 'Cette boutique n’est pas encore connectée à la messagerie.'
-        : locale === 'AR'
-          ? 'هذا المتجر غير متصل بالمراسلة بعد.'
-          : 'This store is not connected to messaging yet.')
+  const [unreadConversationsCount, setUnreadConversationsCount] = useState(0)
+
+  useEffect(() => {
+    if (!authUser?.id) {
+      setUnreadConversationsCount(0)
       return
     }
-    const author = searchAuthors.find((candidate) => candidate.id === storeConfig.merchantId)
+    let active = true
+    const fetchUnread = async () => {
+      const { data, error } = await supabase
+        .from('messages')
+        .select('conversation_id, is_read, sender_id')
+        .eq('is_read', false)
+        .neq('sender_id', authUser.id)
+      if (!active || error || !data) return
+      const unreadConvIds = new Set(data.map((m) => m.conversation_id))
+      setUnreadConversationsCount(unreadConvIds.size)
+    }
+    void fetchUnread()
+    const interval = setInterval(fetchUnread, 10000)
+    return () => {
+      active = false
+      clearInterval(interval)
+    }
+  }, [authUser?.id])
+
+  const openChatWithUser = (user: PublicProfile) => {
+    if (!requireAccount()) return
     setActiveChatThread({
-      merchantId: storeConfig.merchantId,
-      merchantName: author?.name ?? storeConfig.storeName,
-      merchantHandle: author?.handle ?? storeConfig.merchantId,
-      merchantAvatar: author?.avatar ?? '',
-      product,
-      initialMessage,
+      merchantId: user.id,
+      merchantName: user.fullName || user.username,
+      merchantHandle: user.username,
+      merchantAvatar: user.avatarUrl,
+      product: null,
+      initialMessage: '',
     })
     setSelectedSearchProduct(null)
     setActivePage('feed')
     setActiveSection('messages')
     setIsGlobalSearchOpen(false)
     setNavigationNotice('')
+  }
+  const openChatThread = (
+    storeConfig: StoreConfig,
+    _product: StoreProduct,
+    _initialMessage: string,
+  ) => {
+    openChatWithUser({
+      id: storeConfig.merchantId,
+      fullName: storeConfig.storeName,
+      username: storeConfig.merchantId,
+      avatarUrl: '',
+      wilaya: '',
+      bio: '',
+      coins: 0,
+      isVerified: false,
+      isBusiness: true,
+      followers: 0,
+      following: 0,
+    })
   }
 
   const topUpBetaUserCoins = async (userId: string, amount: 100 | 500) => {
@@ -1678,6 +1706,7 @@ function App() {
           locale={locale}
           onDiscoverTag={selectDiscoverTag}
           onNavigate={navigateToSection}
+          unreadConversationsCount={unreadConversationsCount}
         />
         <div className="min-w-0 flex-1 md:pl-60">
           <div className={activePage === 'feed' && activeSection !== 'messages' ? 'contents' : 'hidden'}>
@@ -1738,6 +1767,9 @@ function App() {
               viewingProfile={publicProfiles.find((p) => p.id === selectedViewingProfileId) ?? null}
               followedUserIds={followedUserIds}
               onToggleFollowUser={toggleFollowUser}
+              isGuest={isGuest}
+              onRequireAuth={() => setIsGuestGateOpen(true)}
+              onOpenChatWithUser={openChatWithUser}
               posts={feedPosts}
               availableCoins={availableCoins}
               isVerified={isVerified}
@@ -1890,16 +1922,24 @@ function App() {
         {mobileNavigation.map(({ icon: Icon, key }) => {
           const label = headerCopy.nav[key]
           const isActive = key === activeSection
+          const showBadge = key === 'messages' && unreadConversationsCount > 0
           return (
             <button
               aria-current={isActive ? 'page' : undefined}
               aria-label={label}
-              className={`grid size-10 shrink-0 place-items-center ${isActive ? 'text-[#3B82F6]' : 'text-[var(--app-muted)]'}`}
+              className={`relative grid size-10 shrink-0 place-items-center ${isActive ? 'text-[#3B82F6]' : 'text-[var(--app-muted)]'}`}
               key={key}
               onClick={() => navigateToSection(key)}
               type="button"
             >
-              <Icon size={19} />
+              <span className="relative">
+                <Icon size={19} />
+                {showBadge && (
+                  <span className="absolute -top-1 -right-1 grid size-4 place-items-center rounded-full bg-rose-500 text-[10px] font-bold text-white">
+                    {unreadConversationsCount > 9 ? '9+' : unreadConversationsCount}
+                  </span>
+                )}
+              </span>
             </button>
           )
         })}
@@ -2015,11 +2055,13 @@ function AppSidebar({
   locale,
   onDiscoverTag,
   onNavigate,
+  unreadConversationsCount = 0,
 }: {
   activeSection: NavigationSection
   locale: Locale
   onDiscoverTag: (tag: string) => void
   onNavigate: (section: NavigationSection) => void
+  unreadConversationsCount?: number
 }) {
   const copy = getProfileCopy(locale)
   const navigation = [
@@ -2037,15 +2079,23 @@ function AppSidebar({
         {navigation.map(({ icon: Icon, key }) => {
           const label = copy.nav[key]
           const isActive = activeSection === key
+          const showBadge = key === 'messages' && unreadConversationsCount > 0
           return (
             <button
               aria-current={isActive ? 'page' : undefined}
-              className={`flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left text-sm font-semibold transition ${isActive ? 'bg-[#3B82F6]/12 text-[#3B82F6]' : 'text-[var(--app-muted)] hover:bg-[var(--app-surface)] hover:text-[var(--app-text)]'}`}
+              className={`relative flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left text-sm font-semibold transition ${isActive ? 'bg-[#3B82F6]/12 text-[#3B82F6]' : 'text-[var(--app-muted)] hover:bg-[var(--app-surface)] hover:text-[var(--app-text)]'}`}
               key={key}
               onClick={() => onNavigate(key)}
               type="button"
             >
-              <Icon size={19} />
+              <span className="relative">
+                <Icon size={19} />
+                {showBadge && (
+                  <span className="absolute -top-1 -right-1 grid size-4 place-items-center rounded-full bg-rose-500 text-[10px] font-bold text-white">
+                    {unreadConversationsCount > 9 ? '9+' : unreadConversationsCount}
+                  </span>
+                )}
+              </span>
               {label}
             </button>
           )

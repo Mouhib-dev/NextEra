@@ -95,6 +95,9 @@ function ProfilePage({
   onAvatarUpdate,
   followedUserIds = [],
   onToggleFollowUser,
+  isGuest,
+  onRequireAuth,
+  onOpenChatWithUser,
 }: {
   locale: Locale
   currentProfile: PublicProfile | null
@@ -137,6 +140,9 @@ function ProfilePage({
   onAvatarUpdate?: (newAvatarUrl: string) => void
   followedUserIds?: string[]
   onToggleFollowUser?: (userId: string) => void
+  isGuest?: boolean
+  onRequireAuth?: () => void
+  onOpenChatWithUser?: (user: PublicProfile) => void
 }) {
   const targetProfile = viewingProfile ?? currentProfile
   const isOwner = !viewingProfile || viewingProfile.id === userId
@@ -145,6 +151,26 @@ function ProfilePage({
   const [tab, setTab] = useState<ContentTab>('videos')
   const [profileTab, setProfileTab] = useState<ProfileTab>('posts')
   const isFollowing = targetProfile ? followedUserIds.includes(targetProfile.id) : false
+  const [realFollowersCount, setRealFollowersCount] = useState<number>(targetProfile?.followers ?? 0)
+  const [realFollowingCount, setRealFollowingCount] = useState<number>(targetProfile?.following ?? 0)
+
+  useEffect(() => {
+    let active = true
+    const fetchCounts = async () => {
+      if (!targetProfile?.id) return
+      const [followersRes, followingRes] = await Promise.all([
+        supabase.from('follows').select('*', { count: 'exact', head: true }).eq('following_id', targetProfile.id),
+        supabase.from('follows').select('*', { count: 'exact', head: true }).eq('follower_id', targetProfile.id),
+      ])
+      if (!active) return
+      if (followersRes.count !== null) setRealFollowersCount(followersRes.count)
+      if (followingRes.count !== null) setRealFollowingCount(followingRes.count)
+    }
+    void fetchCounts()
+    return () => {
+      active = false
+    }
+  }, [targetProfile?.id, isFollowing])
   const [isProfileEditorOpen, setIsProfileEditorOpen] = useState(false)
   const [editFullName, setEditFullName] = useState(currentProfile?.fullName ?? '')
   const [editUsername, setEditUsername] = useState(currentProfile?.username ?? '')
@@ -527,11 +553,11 @@ function ProfilePage({
                     />
                     <Stat
                       label={copy.profile.followers}
-                      value={profileData.followers.toLocaleString()}
+                      value={realFollowersCount.toLocaleString()}
                     />
                     <Stat
                       label={copy.profile.following}
-                      value={profileData.following.toLocaleString()}
+                      value={realFollowingCount.toLocaleString()}
                     />
                     <Stat label={copy.profile.likes} value={totalLikes.toLocaleString()} />
                   </div>
@@ -566,6 +592,10 @@ function ProfilePage({
                         <button
                           className={`min-h-10 rounded-xl px-5 text-sm font-semibold transition ${isFollowing ? 'border border-[var(--app-border)] bg-[var(--app-background)]' : 'bg-[#3B82F6] text-white hover:bg-blue-500'}`}
                           onClick={() => {
+                            if (isGuest && onRequireAuth) {
+                              onRequireAuth()
+                              return
+                            }
                             if (targetProfile && onToggleFollowUser) {
                               onToggleFollowUser(targetProfile.id)
                             }
@@ -583,9 +613,15 @@ function ProfilePage({
                         </button>
                         <button
                           className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-[var(--app-border)] bg-[var(--app-background)] px-4 text-sm font-semibold transition hover:border-[#3B82F6]/50 hover:text-[#3B82F6]"
-                          onClick={() =>
-                            setNotice(copy.profile.messageSoon)
-                          }
+                          onClick={() => {
+                            if (isGuest && onRequireAuth) {
+                              onRequireAuth()
+                              return
+                            }
+                            if (targetProfile && onOpenChatWithUser) {
+                              onOpenChatWithUser(targetProfile)
+                            }
+                          }}
                           type="button"
                         >
                           <MessageCircle size={16} />
@@ -593,7 +629,13 @@ function ProfilePage({
                         </button>
                         <button
                           className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-[var(--app-border)] bg-[var(--app-background)] px-4 text-sm font-semibold transition hover:border-[#3B82F6]/50 hover:text-[#3B82F6]"
-                          onClick={() => setIsGiftOpen(true)}
+                          onClick={() => {
+                            if (isGuest && onRequireAuth) {
+                              onRequireAuth()
+                              return
+                            }
+                            setIsGiftOpen(true)
+                          }}
                           type="button"
                         >
                           🎁 {copy.profile.sendGift}

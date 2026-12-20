@@ -9,11 +9,9 @@ import {
   MapPin,
   MoreHorizontal,
   Gift,
-  Store,
   Repeat2,
   Send,
   ShoppingBag,
-  Search,
   Volume2,
   VolumeX,
   X,
@@ -161,7 +159,6 @@ function HomePage({
   const activeTag = tagState.filterResetKey === filterResetKey ? tagState.tag : ''
   const setActiveTag = (tag: string) => setTagState({ filterResetKey, tag })
   const [marketplaceWilaya, setMarketplaceWilaya] = useState<Wilaya | ''>('')
-  const [marketplaceSearch, setMarketplaceSearch] = useState('')
   const hashtagCounts = useMemo(() => posts.reduce<Record<string, number>>((counts, post) => {
     for (const hashtag of post.hashtags) counts[hashtag] = (counts[hashtag] ?? 0) + 1
     return counts
@@ -214,14 +211,7 @@ function HomePage({
   const suggestedCreators = profiles.filter((profile) => profile.id !== currentUser?.id)
   const currentUserName = currentUser?.fullName ?? ''
   const matchesMarketplaceSearch = (value: string) =>
-    [marketplaceSearch, searchQuery].every((query) => !query.trim() || value.toLowerCase().includes(query.trim().toLowerCase()))
-  const matchingMarketplaceStores = marketplaceStores.filter((store) => {
-    const wilayaLabel = WILAYA_LABELS[locale][TUNISIAN_WILAYAS.indexOf(store.wilaya)]
-    const searchable = `${store.config.storeName} ${wilayaLabel} ${store.config.products.map((item) => `${item.title} ${item.description}`).join(' ')}`
-    return (!marketplaceWilaya || store.wilaya === marketplaceWilaya) &&
-      store.config.products.some((item) => item.stock > 0) &&
-      matchesMarketplaceSearch(searchable)
-  })
+    !searchQuery.trim() || value.toLowerCase().includes(searchQuery.trim().toLowerCase())
   const matchingMarketplaceProducts = marketplaceStores.flatMap((store) =>
     store.config.products
       .filter((item) => item.stock > 0)
@@ -432,17 +422,7 @@ function HomePage({
           ) : mainTab === 'marketplace' ? (
             <section aria-label={text.marketplace} className="min-w-0 w-full max-w-full overflow-x-clip p-3 sm:px-0 sm:py-4">
               <div className="flex min-w-0 flex-col gap-3 sm:flex-row">
-                <label className="relative min-w-0 flex-1">
-                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--app-muted)]" size={16} />
-                  <input
-                    aria-label={text.searchShops}
-                    className="min-h-11 w-full min-w-0 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] pl-9 pr-3 text-sm outline-none focus:border-[#3B82F6]"
-                    onChange={(event) => setMarketplaceSearch(sanitizeUserInput(event.target.value, 120))}
-                    placeholder={text.searchShops}
-                    value={marketplaceSearch}
-                  />
-                </label>
-                <label className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] px-3 sm:max-w-56">
+                <label className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] px-3">
                   <MapPin className="shrink-0 text-[var(--app-muted)]" size={16} />
                   <select
                     aria-label={text.wilaya}
@@ -468,30 +448,6 @@ function HomePage({
                   <button className="mt-4 min-h-11 rounded-lg bg-[#3B82F6] px-4 text-sm font-semibold text-white" onClick={onOpenStore} type="button">{emptyCopy[locale].openStore}</button>
                 </section>
               )}
-              <h2 className="mt-6 text-base font-bold">{text.featuredStores}</h2>
-              <div className="mt-3 grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
-                {matchingMarketplaceStores.map((store) => {
-                  const featuredProduct = store.config.products.find((item) => item.stock > 0)
-                  return (
-                    <button
-                      className="flex min-w-0 items-center gap-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3 text-left transition hover:border-[#3B82F6]/60"
-                      key={store.config.id}
-                      onClick={() => featuredProduct && openStoreProduct(featuredProduct, store.config)}
-                      type="button"
-                    >
-                      <img alt="" className="size-12 shrink-0 rounded-full object-cover" src={store.avatar} />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-semibold">{store.config.storeName}</span>
-                        <span className="mt-1 flex min-w-0 items-center gap-1 text-xs text-[var(--app-muted)]">
-                          <MapPin className="shrink-0" size={12} />
-                          <span className="truncate">{WILAYA_LABELS[locale][TUNISIAN_WILAYAS.indexOf(store.wilaya)]}</span>
-                        </span>
-                      </span>
-                      <Store className="shrink-0 text-[#3B82F6]" size={17} />
-                    </button>
-                  )
-                })}
-              </div>
               <h2 className="mt-7 text-base font-bold">{text.products}</h2>
               <div className="mt-3 grid min-w-0 grid-cols-2 gap-3 sm:grid-cols-3">
                 {matchingMarketplaceProducts.map(({ item, store }) => (

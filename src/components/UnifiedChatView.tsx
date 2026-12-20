@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
-import { ArrowLeft, MessageCircle, Package, Send, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { ArrowLeft, Image, MessageCircle, Mic, Package, Paperclip, Send, X } from 'lucide-react'
 import type { Locale } from '../pages/authContent'
 import type { StoreProduct } from '../types/store'
 import { supabase } from '../lib/supabase'
@@ -116,7 +116,83 @@ export default function UnifiedChatView({
   const [inboxError, setInboxError] = useState('')
   const [notice, setNotice] = useState('')
   const [conversationId, setConversationId] = useState<string | null>(null)
+  const [isRecording, setIsRecording] = useState(false)
   const [isSending, setIsSending] = useState(false)
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null)
+  const audioChunksRef = useRef<Blob[]>([])
+  const imageInputRef = useRef<HTMLInputElement>(null)
+  const docInputRef = useRef<HTMLInputElement>(null)
+
+  const uploadAndSendFile = async (file: File) => {
+    if (!userId || !conversationId) {
+      setNotice(text.chatNotReady)
+      return
+    }
+    setIsSending(true)
+    try {
+      const ext = file.name.split('.').pop() || 'bin'
+      const filePath = `${userId}/${Date.now()}.${ext}`
+      const { error: uploadError } = await supabase.storage
+        .from('media')
+        .upload(filePath, file, { upsert: true, contentType: file.type })
+      if (uploadError) throw uploadError
+      const { data: urlData } = supabase.storage.from('media').getPublicUrl(filePath)
+      const publicUrl = urlData.publicUrl
+
+      const { data, error } = await supabase
+        .from('messages')
+        .insert({
+          conversation_id: conversationId,
+          sender_id: userId,
+          content: publicUrl,
+        })
+        .select('*')
+        .single()
+      if (error) throw error
+      const savedMessage = mapChatMessage(data)
+      if (savedMessage) {
+        setMessages((current) =>
+          current.some((item) => item.id === savedMessage.id) ? current : [...current, savedMessage],
+        )
+      }
+      setNotice(text.sent)
+    } catch (error) {
+      console.error('Failed to upload file in chat', error)
+      setNotice(error instanceof Error ? error.message : String(error))
+    } finally {
+      setIsSending(false)
+    }
+  }
+
+  const startVoiceRecording = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      const recorder = new MediaRecorder(stream)
+      mediaRecorderRef.current = recorder
+      audioChunksRef.current = []
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) audioChunksRef.current.push(e.data)
+      }
+      recorder.onstop = async () => {
+        const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' })
+        const file = new File([audioBlob], `voice-${Date.now()}.webm`, { type: 'audio/webm' })
+        await uploadAndSendFile(file)
+        stream.getTracks().forEach((track) => track.stop())
+      }
+      recorder.start()
+      setIsRecording(true)
+    } catch (err) {
+      console.error('Voice recording not supported or permitted', err)
+      setNotice('Microphone access denied or unsupported.')
+    }
+  }
+
+  const stopVoiceRecording = () => {
+    if (mediaRecorderRef.current && isRecording) {
+      mediaRecorderRef.current.stop()
+      setIsRecording(false)
+    }
+  }
   const threadMerchantId = thread?.merchantId
   const contactsKey = contacts.map((contact) => `${contact.id}:${contact.name}:${contact.handle}:${contact.avatar}`).join(',')
   const contactsById = useMemo(
@@ -226,6 +302,14 @@ export default function UnifiedChatView({
         .eq('conversation_id', conversationId)
         .order('created_at', { ascending: true })
       if (error) throw error
+      if (!active) return
+
+      // Mark unread messages as read
+      await supabase
+        .from('messages')
+        .update({ is_read: true })
+        .eq('conversation_id', conversationId)
+        .neq('sender_id', userId)
       if (!active) return
       setMessages((data ?? []).flatMap((row) => {
         const message = mapChatMessage(row)
@@ -419,6 +503,46 @@ export default function UnifiedChatView({
               </div>
             )}
             <div className="flex min-w-0 items-end gap-2">
+              <input
+                accept="image/*,video/*"
+                className="sr-only"
+                onChange={(e) => e.target.files?.[0] && void uploadAndSendFile(e.target.files[0])}
+                ref={imageInputRef}
+                type="file"
+              />
+              <input
+                accept=".pdf,.doc,.docx,.txt,application/*"
+                className="sr-only"
+                onChange={(e) => e.target.files?.[0] && void uploadAndSendFile(e.target.files[0])}
+                ref={docInputRef}
+                type="file"
+              />
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  aria-label="Upload Image or Video"
+                  className="grid size-11 place-items-center rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-muted)] transition hover:text-[#3B82F6]"
+                  onClick={() => imageInputRef.current?.click()}
+                  type="button"
+                >
+                  <Image size={18} />
+                </button>
+                <button
+                  aria-label={isRecording ? 'Stop Recording' : 'Voice Recording'}
+                  className={`grid size-11 place-items-center rounded-xl border transition ${isRecording ? 'border-rose-500 bg-rose-500/10 text-rose-500 animate-pulse' : 'border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-muted)] hover:text-[#3B82F6]'}`}
+                  onClick={() => (isRecording ? stopVoiceRecording() : void startVoiceRecording())}
+                  type="button"
+                >
+                  <Mic size={18} />
+                </button>
+                <button
+                  aria-label="Upload Document"
+                  className="grid size-11 place-items-center rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-muted)] transition hover:text-[#3B82F6]"
+                  onClick={() => docInputRef.current?.click()}
+                  type="button"
+                >
+                  <Paperclip size={18} />
+                </button>
+              </div>
               <textarea
                 aria-label={text.placeholder}
                 className="max-h-32 min-h-11 min-w-0 flex-1 resize-y rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-2.5 text-sm outline-none focus:border-[#3B82F6]"
