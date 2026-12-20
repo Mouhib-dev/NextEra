@@ -2,7 +2,6 @@ import { useState } from 'react'
 import { Coins, Rocket, Wallet, X } from 'lucide-react'
 import type { Locale } from '../pages/authContent'
 import type { PostItem } from '../data/feedMockData'
-import { currentFeedUser } from '../data/feedMockData'
 import { TUNISIAN_WILAYAS } from '../data/tunisiaData'
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
 
@@ -22,6 +21,7 @@ const tiers = [
 
 type BoostModalProps = {
   posts: PostItem[]
+  userId: string
   initialPostId?: string
   locale: Locale
   theme: 'dark' | 'light'
@@ -32,7 +32,7 @@ type BoostModalProps = {
   onRecharge: () => void
 }
 
-function BoostModal({ posts, initialPostId, locale, theme, availableCoins, onClose, onSpendCoins, onBoost, onRecharge }: BoostModalProps) {
+function BoostModal({ posts, userId, initialPostId, locale, theme, availableCoins, onClose, onSpendCoins, onBoost, onRecharge }: BoostModalProps) {
   const [postId, setPostId] = useState(initialPostId ?? posts[0]?.id ?? '')
   const [goal, setGoal] = useState<'views' | 'engagement' | 'store'>('views')
   const [tierIndex, setTierIndex] = useState(1)
@@ -48,7 +48,7 @@ function BoostModal({ posts, initialPostId, locale, theme, availableCoins, onClo
   useBodyScrollLock(true)
   const tier = tiers[tierIndex]
   const hasBalance = availableCoins >= tier.coins
-  const eligiblePosts = posts.filter((post) => post.author.id === currentFeedUser.id)
+  const eligiblePosts = posts.filter((post) => post.author.id === userId)
 
   const launch = () => {
     if (!postId || !hasBalance || !onSpendCoins(tier.coins)) return

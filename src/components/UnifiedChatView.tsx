@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { ArrowLeft, MessageCircle, Package, Send, X } from 'lucide-react'
 import type { Locale } from '../pages/authContent'
 import type { StoreProduct } from '../types/store'
@@ -32,8 +32,10 @@ const copy = {
   EN: {
     title: 'Messages',
     inbox: 'Your conversations',
-    choose: 'Choose a merchant to start a conversation.',
-    empty: 'No merchants are available yet.',
+    choose: 'Your Supabase conversations appear here.',
+    empty: 'No conversations yet.',
+    loading: 'Loading conversations…',
+    loadError: 'Unable to load your conversations.',
     back: 'Back to conversations',
     close: 'Back to feed',
     product: 'Product card',
@@ -48,8 +50,10 @@ const copy = {
   FR: {
     title: 'Messages',
     inbox: 'Vos conversations',
-    choose: 'Choisissez un vendeur pour démarrer une conversation.',
-    empty: 'Aucun vendeur disponible pour le moment.',
+    choose: 'Vos conversations Supabase apparaîtront ici.',
+    empty: 'Aucune conversation pour le moment.',
+    loading: 'Chargement des conversations…',
+    loadError: 'Impossible de charger vos conversations.',
     back: 'Retour aux conversations',
     close: 'Retour au fil',
     product: 'Fiche produit',
@@ -64,8 +68,10 @@ const copy = {
   AR: {
     title: 'الرسائل',
     inbox: 'محادثاتك',
-    choose: 'اختر متجرًا لبدء محادثة.',
-    empty: 'لا توجد متاجر متاحة حاليًا.',
+    choose: 'ستظهر محادثاتك من Supabase هنا.',
+    empty: 'لا توجد محادثات بعد.',
+    loading: 'جارٍ تحميل المحادثات…',
+    loadError: 'تعذر تحميل محادثاتك.',
     back: 'العودة إلى المحادثات',
     close: 'العودة إلى الخلاصة',
     product: 'بطاقة المنتج',
@@ -86,6 +92,13 @@ type ChatMessage = {
   senderId?: string
 }
 
+type ConversationPreview = {
+  id: string
+  contact: ChatContact
+  lastMessage: string
+  updatedAt: string
+}
+
 export default function UnifiedChatView({
   contacts,
   initialThread,
@@ -98,10 +111,88 @@ export default function UnifiedChatView({
   const [draft, setDraft] = useState(initialThread?.initialMessage ?? '')
   const [attachedProduct, setAttachedProduct] = useState(initialThread?.product ?? null)
   const [messages, setMessages] = useState<ChatMessage[]>([])
+  const [conversations, setConversations] = useState<ConversationPreview[]>([])
+  const [isLoadingInbox, setIsLoadingInbox] = useState(false)
+  const [inboxError, setInboxError] = useState('')
   const [notice, setNotice] = useState('')
   const [conversationId, setConversationId] = useState<string | null>(null)
   const [isSending, setIsSending] = useState(false)
   const threadMerchantId = thread?.merchantId
+  const contactsKey = contacts.map((contact) => `${contact.id}:${contact.name}:${contact.handle}:${contact.avatar}`).join(',')
+  const contactsById = useMemo(
+    () => new Map(contacts.map((contact) => [contact.id, contact])),
+    [contacts],
+  )
+
+  useEffect(() => {
+    if (thread || !userId) {
+      setConversations([])
+      return
+    }
+
+    let active = true
+    const loadInbox = async () => {
+      setIsLoadingInbox(true)
+      setInboxError('')
+      const { data: rows, error } = await supabase
+        .from('conversations')
+        .select('id, participant_ids, created_at')
+        .contains('participant_ids', [userId])
+      if (error) throw error
+      const conversations = (rows ?? []).flatMap((value) => {
+        const row = value as Record<string, unknown>
+        const id = typeof row.id === 'string' || typeof row.id === 'number' ? String(row.id) : ''
+        const participants = Array.isArray(row.participant_ids)
+          ? row.participant_ids.filter((participant): participant is string => typeof participant === 'string')
+          : []
+        const counterpartId = participants.find((participant) => participant !== userId)
+        if (!id || !counterpartId) return []
+        const contact = contactsById.get(counterpartId) ?? {
+          id: counterpartId,
+          name: counterpartId,
+          handle: counterpartId,
+          avatar: '',
+        }
+        return [{ id, contact, lastMessage: '', updatedAt: String(row.created_at ?? '') }]
+      })
+      if (!active) return
+
+      const ids = conversations.map((conversation) => conversation.id)
+      if (ids.length) {
+        const { data: messageRows, error: messageError } = await supabase
+          .from('messages')
+          .select('conversation_id, content, created_at')
+          .in('conversation_id', ids)
+          .order('created_at', { ascending: false })
+        if (messageError) throw messageError
+        for (const value of messageRows ?? []) {
+          const row = value as Record<string, unknown>
+          const conversation = conversations.find((item) => item.id === String(row.conversation_id))
+          if (!conversation || conversation.lastMessage) continue
+          conversation.lastMessage = typeof row.content === 'string' ? row.content : ''
+          conversation.updatedAt = String(row.created_at ?? conversation.updatedAt)
+        }
+      }
+
+      if (!active) return
+      setConversations(conversations.sort((left, right) =>
+        right.updatedAt.localeCompare(left.updatedAt),
+      ))
+    }
+    void loadInbox()
+      .catch((error: unknown) => {
+        if (!active) return
+        console.error('Unable to load Supabase conversations.', error)
+        setInboxError(error instanceof Error ? error.message : text.loadError)
+        setConversations([])
+      })
+      .finally(() => {
+        if (active) setIsLoadingInbox(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [thread, userId, contacts, contactsKey, contactsById, text.loadError])
 
   useEffect(() => {
     if (!threadMerchantId || !userId) return
@@ -283,27 +374,29 @@ export default function UnifiedChatView({
         <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-5">
           <h2 className="mb-1 text-sm font-semibold">{text.inbox}</h2>
           <p className="mb-4 text-xs text-[var(--app-muted)]">{text.choose}</p>
-          {contacts.length ? (
+          {isLoadingInbox && <p aria-live="polite" className="py-8 text-center text-sm text-[var(--app-muted)]">{text.loading}</p>}
+          {inboxError && <p className="rounded-xl border border-rose-400/30 bg-rose-400/5 p-4 text-sm text-rose-300" role="alert">{inboxError}</p>}
+          {conversations.length > 0 ? (
             <div className="space-y-2">
-              {contacts.map((contact) => (
+              {conversations.map((conversation) => (
                 <button
                   className="flex min-h-16 w-full min-w-0 items-center gap-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3 text-left transition hover:border-[#3B82F6]/60"
-                  key={contact.id}
-                  onClick={() => openContact(contact)}
+                  key={conversation.id}
+                  onClick={() => openContact(conversation.contact)}
                   type="button"
                 >
-                  <img alt="" className="size-10 shrink-0 rounded-full object-cover" src={contact.avatar} />
+                  <img alt="" className="size-10 shrink-0 rounded-full object-cover" src={conversation.contact.avatar} />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-semibold">{contact.name}</span>
-                    <span className="mt-0.5 block truncate text-xs text-[var(--app-muted)]">@{contact.handle}</span>
+                    <span className="block truncate text-sm font-semibold">{conversation.contact.name}</span>
+                    <span className="mt-0.5 block truncate text-xs text-[var(--app-muted)]">{conversation.lastMessage || `@${conversation.contact.handle}`}</span>
                   </span>
                   <MessageCircle className="shrink-0 text-[#3B82F6]" size={17} />
                 </button>
               ))}
             </div>
-          ) : (
+          ) : !isLoadingInbox && !inboxError ? (
             <p className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-4 text-sm text-[var(--app-muted)]">{text.empty}</p>
-          )}
+          ) : null}
         </div>
       ) : (
         <>

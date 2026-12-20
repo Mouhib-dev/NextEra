@@ -16,8 +16,8 @@ import {
 } from 'lucide-react'
 import { getAuthCopy, type Locale, type ModalKind } from '../pages/authContent'
 import { getProfileCopy } from '../pages/profileContent'
-import { coinsToTnd } from '../data/profileMockData'
-import { currentFeedUser, feedMockData, sanitizeUserInput } from '../data/feedMockData'
+import { sanitizeUserInput } from '../utils/sanitizeUserInput'
+import type { PostItem } from '../data/feedMockData'
 import { isValidTunisianPhone } from '../data/tunisiaData'
 import type { SubscriptionHistoryEntry, VerifiedSubscription } from '../types/account'
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
@@ -28,6 +28,7 @@ import SuperAdminDashboard, {
 import { recordDiagnostic } from '../utils/healthMonitor'
 
 type Theme = 'dark' | 'light'
+const coinsToTnd = (coins: number) => (coins * 0.1).toFixed(2)
 type HubSection = 'preferences' | 'coins' | 'rewards'
 type UpgradeKind = 'verified'
 type CoinPackage = { name: string; coins: number; price: number }
@@ -46,6 +47,7 @@ type SettingsModalProps = {
   verifiedSubscription: VerifiedSubscription | null
   subscriptionHistory: SubscriptionHistoryEntry[]
   locale: Locale
+  posts: PostItem[]
   theme: Theme
   onClose: () => void
   onLogout: () => void
@@ -199,6 +201,7 @@ function SettingsModal({
   verifiedSubscription,
   subscriptionHistory,
   locale,
+  posts,
   theme,
   onClose,
   onLogout,
@@ -683,7 +686,7 @@ function SettingsModal({
                     {text.boosterDescription}
                   </p>
                   <button className="mt-4 inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#3B82F6] px-4 text-sm font-semibold text-white transition hover:bg-blue-500" onClick={() => {
-                    const post = feedMockData.find((item) => item.author.id === currentFeedUser.id)
+                    const post = posts[0]
                     if (post) onOpenBoost?.(post.id)
                   }} type="button"><Zap size={16} />{text.booster}</button>
                 </section>

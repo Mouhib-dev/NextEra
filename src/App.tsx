@@ -10,17 +10,15 @@ import HomePage from './pages/HomePage'
 import AuthPage from './pages/AuthPage'
 import ProfilePage from './pages/ProfilePage'
 import type { Locale } from './pages/authContent'
-import { currentFeedUser, feedMockData, sanitizeUserInput, trendingHashtags, type PostItem } from './data/feedMockData'
-import { mockStoreConfig } from './data/storeMockData'
+import type { PostItem, TaggedProduct } from './data/feedMockData'
+import { sanitizeUserInput } from './utils/sanitizeUserInput'
 import { buildMarketplaceStores, type MarketplaceStore } from './data/marketplaceListings'
 import { TUNISIAN_WILAYAS, WILAYA_LABELS } from './data/tunisiaData'
 import { getProfileCopy } from './pages/profileContent'
 import {
   BadgeCheck,
   Bell,
-  Coins,
   Compass,
-  Heart,
   Home,
   MessageCircle,
   Moon,
@@ -32,16 +30,16 @@ import {
   Sun,
   Store,
   UserRound,
-  UsersRound,
   X,
 } from 'lucide-react'
 import { useBodyScrollLock } from './hooks/useBodyScrollLock'
 import type { CodOrder, StoreConfig, StoreProduct } from './types/store'
 import type { SubscriptionHistoryEntry, VerifiedSubscription } from './types/account'
-import { profileMockData } from './data/profileMockData'
 import { recordDiagnostic, setDiagnosticPageName, startHealthMonitor } from './utils/healthMonitor'
 import type { BetaUser, ModerationReport } from './components/admin/SuperAdminDashboard'
 import { isSuperAdminEmail, supabase } from './lib/supabase'
+import type { PublicProfile } from './types/profile'
+import type { CreatePostDraft } from './types/feed'
 
 const startOfLocalDay = (date: Date) =>
   new Date(date.getFullYear(), date.getMonth(), date.getDate())
@@ -71,8 +69,34 @@ const rowString = (row: DatabaseRow, key: string, fallback = '') =>
 const rowNumber = (row: DatabaseRow, key: string, fallback = 0) =>
   typeof row[key] === 'number' ? row[key] as number : fallback
 
+const rowId = (row: DatabaseRow, key: string) =>
+  typeof row[key] === 'string' || typeof row[key] === 'number' ? String(row[key]) : ''
+
 const rowStringArray = (value: unknown) =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+
+const profileFromRow = (value: unknown, user?: User): PublicProfile | null => {
+  if (!value || typeof value !== 'object') return null
+  const row = value as DatabaseRow
+  const metadata = user?.user_metadata ?? {}
+  const metadataString = (key: string) =>
+    typeof metadata[key] === 'string' ? metadata[key] as string : ''
+  const id = rowString(row, 'id', user?.id ?? '')
+  if (!id) return null
+  return {
+    id,
+    fullName: rowString(row, 'full_name', rowString(row, 'display_name', metadataString('full_name'))),
+    username: rowString(row, 'username', metadataString('username')),
+    wilaya: rowString(row, 'wilaya', metadataString('wilaya')),
+    avatarUrl: rowString(row, 'avatar_url', rowString(row, 'avatar', metadataString('avatar_url'))),
+    bio: rowString(row, 'bio'),
+    coins: rowNumber(row, 'coins'),
+    isVerified: row.is_verified === true,
+    isBusiness: row.is_business === true,
+    followers: rowNumber(row, 'followers', rowNumber(row, 'followers_count')),
+    following: rowNumber(row, 'following', rowNumber(row, 'following_count')),
+  }
+}
 
 const mapStoreProduct = (value: unknown): StoreProduct | null => {
   if (!value || typeof value !== 'object') return null
@@ -140,6 +164,74 @@ const mapStoreConfig = (value: unknown, products: StoreProduct[]): StoreConfig |
   }
 }
 
+const mapTaggedProduct = (product: StoreProduct): TaggedProduct => ({
+  id: product.id,
+  title: product.title,
+  priceTND: product.price,
+  images: product.media.map((media) => media.url),
+  description: product.description,
+  stockStatus: product.stock <= 0 ? 'out-of-stock' : product.stock <= 4 ? 'low-stock' : 'in-stock',
+  hasSizes: product.hasSizes,
+  hasColors: product.hasColors,
+  sizes: product.sizes,
+  colors: product.colors?.map((color) => color.name),
+})
+
+const mapPost = (
+  value: unknown,
+  profiles: Map<string, PublicProfile>,
+  products: Map<string, StoreProduct>,
+): PostItem | null => {
+  if (!value || typeof value !== 'object') return null
+  const row = value as DatabaseRow
+  const id = rowId(row, 'id')
+  const authorId = rowString(row, 'user_id', rowString(row, 'author_id', rowString(row, 'profile_id')))
+  const profile = profiles.get(authorId)
+  const caption = rowString(row, 'caption', rowString(row, 'content'))
+  if (!id || !profile || !caption) return null
+  const mediaUrls = rowStringArray(row.media_urls)
+  const media = Array.isArray(row.media)
+    ? row.media.flatMap((item) => {
+        if (typeof item === 'string') return [item]
+        if (!item || typeof item !== 'object') return []
+        const url = rowString(item as DatabaseRow, 'url')
+        return url ? [url] : []
+      })
+    : []
+  const urls = mediaUrls.length ? mediaUrls : media
+  const mediaType = rowString(row, 'media_type', rowString(row, 'type')) === 'video' ? 'video' : 'photo'
+  if (!urls.length) return null
+  const taggedProductId = rowString(row, 'tagged_product_id')
+  const taggedProduct = products.get(taggedProductId)
+  const hashtags = rowStringArray(row.hashtags)
+  return {
+    id,
+    author: {
+      id: profile.id,
+      name: profile.fullName || profile.username,
+      handle: profile.username,
+      avatar: profile.avatarUrl,
+      isVerified: profile.isVerified,
+      isBusinessMode: profile.isBusiness,
+    },
+    mediaType,
+    mediaUrls: urls,
+    ...(typeof row.duration_seconds === 'number' ? { durationSeconds: row.duration_seconds } : {}),
+    caption,
+    hashtags: hashtags.length
+      ? hashtags
+      : Array.from(new Set(caption.match(/#[\p{L}\p{N}_]+/gu) ?? [])),
+    likesCount: rowNumber(row, 'likes_count', rowNumber(row, 'likes')),
+    commentsCount: rowNumber(row, 'comments_count', rowNumber(row, 'comments')),
+    repostsCount: rowNumber(row, 'reposts_count', rowNumber(row, 'reposts')),
+    ...(typeof row.views_count === 'number' ? { viewsCount: row.views_count } : {}),
+    isLiked: false,
+    isReposted: false,
+    isSponsored: row.is_sponsored === true,
+    ...(taggedProduct ? { taggedProduct: mapTaggedProduct(taggedProduct) } : {}),
+  }
+}
+
 const mapCodOrder = (value: unknown): CodOrder | null => {
   if (!value || typeof value !== 'object') return null
   const row = value as DatabaseRow
@@ -204,6 +296,14 @@ type SearchAccount = {
 type SearchProduct = {
   item: StoreProduct
   store: MarketplaceStore
+}
+type UserNotification = {
+  id: string
+  type: string
+  title: string
+  body: string
+  createdAt: string
+  isRead: boolean
 }
 
 const globalSearchCopy = {
@@ -466,7 +566,9 @@ function App() {
   const [feedSearchQuery, setFeedSearchQuery] = useState('')
   const [isGlobalSearchOpen, setIsGlobalSearchOpen] = useState(false)
   const [searchCategory, setSearchCategory] = useState<SearchCategory>('all')
-  const [feedPosts, setFeedPosts] = useState<PostItem[]>(() => feedMockData.map((post) => ({ ...post })))
+  const [feedPosts, setFeedPosts] = useState<PostItem[]>([])
+  const [publicProfiles, setPublicProfiles] = useState<PublicProfile[]>([])
+  const [authProfile, setAuthProfile] = useState<PublicProfile | null>(null)
   const [followedUserIds, setFollowedUserIds] = useState<string[]>([])
   const [selectedSearchProduct, setSelectedSearchProduct] = useState<SearchProduct | null>(null)
   const [activeChatThread, setActiveChatThread] = useState<ChatThread | null>(null)
@@ -479,18 +581,22 @@ function App() {
   >()
   const [navigationNotice, setNavigationNotice] = useState('')
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false)
-  const [availableCoins, setAvailableCoins] = useState(200)
+  const [notifications, setNotifications] = useState<UserNotification[]>([])
+  const [notificationError, setNotificationError] = useState('')
+  const [contentLoading, setContentLoading] = useState(false)
+  const [contentError, setContentError] = useState('')
+  const [availableCoins, setAvailableCoins] = useState(0)
   const [betaCoinBalances, setBetaCoinBalances] = useState<Record<string, number>>({})
   const [moderationReports, setModerationReports] = useState<ModerationReport[]>([])
   const [isVerified, setIsVerified] = useState(false)
-  const [isBusinessMode, setIsBusinessMode] = useState(profileMockData.business)
+  const [isBusinessMode, setIsBusinessMode] = useState(false)
   const [requireVerifiedForRewards, setRequireVerifiedForRewards] = useState(true)
   const [verifiedSubscription, setVerifiedSubscription] =
     useState<VerifiedSubscription | null>(null)
   const [subscriptionHistory, setSubscriptionHistory] =
     useState<SubscriptionHistoryEntry[]>([])
   const [codOrders, setCodOrders] = useState<CodOrder[]>([])
-  const [marketplaceProducts, setMarketplaceProducts] = useState<StoreProduct[]>(() => mockStoreConfig.products)
+  const [marketplaceProducts, setMarketplaceProducts] = useState<StoreProduct[]>([])
   const [merchantStores, setMerchantStores] = useState<StoreConfig[]>([])
   const [boostPostId, setBoostPostId] = useState<string>()
   const [sponsoredPostIds, setSponsoredPostIds] = useState<string[]>([])
@@ -517,26 +623,30 @@ function App() {
       : activePage === 'profile'
         ? searchCopy.profilePlaceholder
         : searchCopy.globalPlaceholder
+  const currentProfile = authProfile ?? (authUser ? profileFromRow({}, authUser) : null)
   const feedPostsWithCurrentBadge = feedPosts.map((post) =>
-    post.author.id === currentFeedUser.id
+    post.author.id === currentProfile?.id
       ? {
           ...post,
           author: {
             ...post.author,
-            isVerified,
+            isVerified: currentProfile?.isVerified ?? isVerified,
             isBusinessMode,
           },
         }
       : post,
   )
-  const marketplaceStores = buildMarketplaceStores(feedPostsWithCurrentBadge, marketplaceProducts, merchantStores)
+  const marketplaceStores = buildMarketplaceStores(merchantStores, publicProfiles)
   const currentStoreConfig = useMemo(
     () => merchantStores.find((store) => store.merchantId === authUser?.id) ?? {
-      ...mockStoreConfig,
-      id: authUser?.id ?? mockStoreConfig.id,
-      merchantId: authUser?.id ?? mockStoreConfig.merchantId,
+      id: '',
+      merchantId: authUser?.id ?? '',
       storeName: '',
       products: [],
+      announcementText: '',
+      deliveryPrice: 0,
+      deliveryScope: 'ALL_24',
+      allowedWilayas: [...TUNISIAN_WILAYAS],
     },
     [authUser?.id, merchantStores],
   )
@@ -545,28 +655,41 @@ function App() {
   )
   const searchAuthors = [...new Map(
     [
-      ...feedPostsWithCurrentBadge.map((post) => post.author),
-      { ...currentFeedUser, isVerified, isBusinessMode },
+      ...publicProfiles.map((profile) => ({
+        id: profile.id,
+        name: profile.fullName || profile.username,
+        handle: profile.username,
+        avatar: profile.avatarUrl,
+        isVerified: profile.isVerified,
+        isBusinessMode: profile.isBusiness,
+      })),
+      ...(currentProfile
+        ? [{
+            id: currentProfile.id,
+            name: currentProfile.fullName || currentProfile.username,
+            handle: currentProfile.username,
+            avatar: currentProfile.avatarUrl,
+            isVerified,
+            isBusinessMode,
+          }]
+        : []),
     ].map((author) => [author.id, author] as const),
   ).values()]
-  const betaUsers: BetaUser[] = searchAuthors.map((author) => ({
-    id: author.id,
-    name: author.name,
-    handle: author.handle,
-    avatar: author.avatar,
-    isMerchant: author.isBusinessMode,
+  const betaUsers: BetaUser[] = publicProfiles.map((profile) => ({
+    id: profile.id,
+    name: profile.fullName || profile.username,
+    handle: profile.username,
+    avatar: profile.avatarUrl,
+    isMerchant: profile.isBusiness,
   }))
-  const chatContacts: ChatContact[] = merchantStores
-    .filter((store) => store.merchantId !== authUser?.id)
-    .map((store) => {
-    const author = searchAuthors.find((candidate) => candidate.id === store.merchantId)
-    return {
-      id: store.merchantId,
-      name: author?.name ?? store.storeName,
-      handle: author?.handle ?? store.merchantId,
-      avatar: author?.avatar ?? profileMockData.avatar,
-    }
-  })
+  const chatContacts: ChatContact[] = publicProfiles
+    .filter((profile) => profile.id !== authUser?.id)
+    .map((profile) => ({
+      id: profile.id,
+      name: profile.fullName || profile.username,
+      handle: profile.username,
+      avatar: profile.avatarUrl,
+    }))
   const matchingSearchAccounts: SearchAccount[] = searchAuthors.flatMap((author) => {
     const store = marketplaceStores.find((candidate) => candidate.config.merchantId === author.id)
     const wilayaLabel = store
@@ -578,7 +701,7 @@ function App() {
       handle: author.handle,
       avatar: author.avatar,
       isVerified: author.isVerified,
-      isCurrentUser: author.id === currentFeedUser.id,
+      isCurrentUser: author.id === authUser?.id,
       storeName: store?.config.storeName,
       wilayaLabel,
     }
@@ -605,7 +728,6 @@ function App() {
       (left.likesCount + left.commentsCount + (left.viewsCount ?? 0)),
     )
   const matchingSearchHashtags = [...new Set([
-    ...trendingHashtags,
     ...feedPostsWithCurrentBadge.flatMap((post) => post.hashtags),
   ])].filter((hashtag) => hashtag.toLocaleLowerCase().includes(feedSearchQuery.trim().toLocaleLowerCase()))
   useBodyScrollLock(isNotificationsOpen || isGuestGateOpen || Boolean(selectedSearchProduct))
@@ -620,7 +742,7 @@ function App() {
     const loadProfile = async (user: User) => {
       const { data, error } = await supabase
         .from('profiles')
-        .select('coins, is_verified, verified_expires_at, is_business, role')
+        .select('*')
         .eq('id', user.id)
         .maybeSingle()
       if (activeUserId !== user.id) return
@@ -629,9 +751,11 @@ function App() {
         recordDiagnostic('failed-action', `Profile sync failed: ${error.message}`)
       } else if (data) {
         const row = data as DatabaseRow
+        const profile = profileFromRow(row, user)
+        setAuthProfile(profile)
         setProfileRole(rowString(row, 'role') || null)
-        setAvailableCoins(rowNumber(row, 'coins'))
-        setIsBusinessMode(row.is_business === true)
+        setAvailableCoins(profile?.coins ?? 0)
+        setIsBusinessMode(profile?.isBusiness ?? false)
         const expiresAt = rowString(row, 'verified_expires_at')
         const verified = row.is_verified === true &&
           (!expiresAt || new Date(expiresAt).getTime() > Date.now())
@@ -639,6 +763,8 @@ function App() {
         setVerifiedSubscription(verified && expiresAt
           ? { startDate: user.created_at, endDate: expiresAt, status: 'active' }
           : null)
+      } else {
+        setAuthProfile(profileFromRow({}, user))
       }
 
       const { data: orders, error: ordersError } = await supabase
@@ -663,24 +789,34 @@ function App() {
       setIsAuthenticated(Boolean(user))
       setIsGuest(false)
       setProfileRole(null)
+      setAuthProfile(user ? profileFromRow({}, user) : null)
       if (!user) {
         setCodOrders([])
+        setFeedPosts([])
+        setPublicProfiles([])
+        setNotifications([])
         setIsVerified(false)
         setIsBusinessMode(false)
         setVerifiedSubscription(null)
-        setAvailableCoins(200)
+        setAvailableCoins(0)
         setMerchantStores([])
         setMarketplaceProducts([])
+        setContentError('')
+        setNotificationError('')
         return
       }
       if (userChanged) {
         setCodOrders([])
+        setFeedPosts([])
+        setPublicProfiles([])
+        setNotifications([])
         setAvailableCoins(0)
         setIsVerified(false)
         setIsBusinessMode(false)
         setVerifiedSubscription(null)
         setMerchantStores([])
         setMarketplaceProducts([])
+        setContentError('')
       }
       window.setTimeout(() => void loadProfile(user), 0)
     })
@@ -689,21 +825,43 @@ function App() {
 
   useEffect(() => {
     let active = true
-    const loadMarketplace = async () => {
-      const [storesResult, productsResult] = await Promise.all([
+    const loadPublicContent = async () => {
+      setContentLoading(true)
+      setContentError('')
+      const [profilesResult, postsResult, storesResult, productsResult] = await Promise.all([
+        supabase.from('profiles').select('*'),
+        supabase.from('posts').select('*').order('created_at', { ascending: false }),
         supabase.from('stores').select('*'),
         supabase.from('store_products').select('*'),
       ])
       if (!active) return
-      if (storesResult.error) {
-        console.error('Unable to load public stores from Supabase.', storesResult.error)
-        recordDiagnostic('failed-action', `Store sync failed: ${storesResult.error.message}`)
+      const errors = [
+        ['profile', profilesResult.error],
+        ['post', postsResult.error],
+        ['store', storesResult.error],
+        ['product', productsResult.error],
+      ] as const
+      const failures = errors.filter((entry) => entry[1])
+      for (const [label, error] of failures) {
+        console.error(`Unable to load Supabase ${label} data.`, error)
+        recordDiagnostic('failed-action', `${label} data sync failed: ${error?.message ?? 'Unknown error'}`)
       }
-      if (productsResult.error) {
-        console.error('Unable to load public store products from Supabase.', productsResult.error)
-        recordDiagnostic('failed-action', `Product sync failed: ${productsResult.error.message}`)
+      if (failures.length) {
+        setContentError(locale === 'FR'
+          ? 'Impossible de charger le contenu Supabase. Réessayez plus tard.'
+          : locale === 'AR'
+            ? 'تعذر تحميل محتوى Supabase. حاول مرة أخرى لاحقًا.'
+            : 'Unable to load Supabase content. Please try again later.')
       }
-      if (storesResult.error || productsResult.error) return
+
+      const profiles = (profilesResult.data ?? [])
+        .map((row) => profileFromRow(row as DatabaseRow))
+        .filter((profile): profile is PublicProfile => profile !== null)
+      const signedInProfile = authUser ? profileFromRow({}, authUser) : null
+      if (signedInProfile && !profiles.some((profile) => profile.id === signedInProfile.id)) {
+        profiles.push(authProfile ?? signedInProfile)
+      }
+      setPublicProfiles(profiles)
 
       const products = (productsResult.data ?? [])
         .map(mapStoreProduct)
@@ -714,12 +872,103 @@ function App() {
       setMerchantStores(stores)
       const currentStore = stores.find((store) => store.merchantId === authUser?.id)
       setMarketplaceProducts(currentStore?.products ?? [])
+
+      const profileMap = new Map(profiles.map((profile) => [profile.id, profile]))
+      const productMap = new Map(products.map((product) => [product.id, product]))
+      const posts = (postsResult.data ?? [])
+        .map((post) => mapPost(post, profileMap, productMap))
+        .filter((post): post is PostItem => post !== null)
+      setFeedPosts(posts)
+      setContentLoading(false)
     }
-    void loadMarketplace()
+    void loadPublicContent().catch((error: unknown) => {
+      if (!active) return
+      console.error('Unable to load Supabase content.', error)
+      recordDiagnostic('failed-action', `Supabase content load failed: ${String(error)}`)
+      setContentError(locale === 'FR'
+        ? 'Impossible de charger le contenu Supabase. Réessayez plus tard.'
+        : locale === 'AR'
+          ? 'تعذر تحميل محتوى Supabase. حاول مرة أخرى لاحقًا.'
+          : 'Unable to load Supabase content. Please try again later.')
+      setContentLoading(false)
+    })
     return () => {
       active = false
     }
-  }, [authUser?.id])
+  }, [authUser?.id, locale])
+
+  useEffect(() => {
+    if (!authUser) {
+      setNotifications([])
+      setNotificationError('')
+      return
+    }
+    let active = true
+    const loadNotifications = async () => {
+      const { data, error } = await supabase
+        .from('notifications')
+        .select('*')
+        .eq('user_id', authUser.id)
+        .order('created_at', { ascending: false })
+      if (!active) return
+      if (error) {
+        console.error('Unable to load user notifications from Supabase.', error)
+        recordDiagnostic('failed-action', `Notification sync failed: ${error.message}`)
+        setNotificationError(locale === 'FR'
+          ? 'Impossible de charger vos notifications.'
+          : locale === 'AR'
+            ? 'تعذر تحميل إشعاراتك.'
+            : 'Unable to load your notifications.')
+        return
+      }
+      setNotificationError('')
+      setNotifications((data ?? []).flatMap((value) => {
+        const row = value as DatabaseRow
+        const id = rowId(row, 'id')
+        if (!id) return []
+        return [{
+          id,
+          type: rowString(row, 'type', 'activity'),
+          title: rowString(row, 'title', rowString(row, 'type')),
+          body: rowString(row, 'body', rowString(row, 'message')),
+          createdAt: rowString(row, 'created_at'),
+          isRead: row.is_read === true || Boolean(row.read_at),
+        }]
+      }))
+    }
+    void loadNotifications()
+    const channel = supabase
+      .channel(`nextera-notifications-${authUser.id}`)
+      .on('postgres_changes', {
+        event: 'INSERT',
+        schema: 'public',
+        table: 'notifications',
+        filter: `user_id=eq.${authUser.id}`,
+      }, (payload) => {
+        const row = payload.new as DatabaseRow
+        const id = rowId(row, 'id')
+        if (!id) return
+        setNotifications((current) => current.some((item) => item.id === id)
+          ? current
+          : [{
+              id,
+              type: rowString(row, 'type', 'activity'),
+              title: rowString(row, 'title', rowString(row, 'type')),
+              body: rowString(row, 'body', rowString(row, 'message')),
+              createdAt: rowString(row, 'created_at'),
+              isRead: false,
+            }, ...current])
+      })
+      .subscribe((status) => {
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          recordDiagnostic('failed-action', 'Realtime notification subscription failed.')
+        }
+      })
+    return () => {
+      active = false
+      void supabase.removeChannel(channel)
+    }
+  }, [authUser?.id, locale])
 
   useEffect(() => {
     setDiagnosticPageName(
@@ -950,6 +1199,64 @@ function App() {
       ...stores.filter((store) => store.merchantId !== authUser.id),
       savedConfig,
     ])
+  }
+
+  const createPost = async (draft: CreatePostDraft) => {
+    if (!authUser) throw new Error('Sign in before publishing a post.')
+    const bucket = supabase.storage.from('post-media')
+    const uploadedPaths: string[] = []
+    let postCreated = false
+    try {
+      const mediaUrls: string[] = []
+      for (const [index, file] of draft.files.entries()) {
+        const extension = file.name.split('.').pop()?.replace(/[^a-zA-Z0-9]/g, '') || 'media'
+        const path = `${authUser.id}/${crypto.randomUUID()}-${index}.${extension}`
+        const { error: uploadError } = await bucket.upload(path, file, {
+          contentType: file.type,
+          upsert: false,
+        })
+        if (uploadError) throw uploadError
+        uploadedPaths.push(path)
+        mediaUrls.push(bucket.getPublicUrl(path).data.publicUrl)
+      }
+
+      const { data, error } = await supabase
+        .from('posts')
+        .insert({
+          user_id: authUser.id,
+          caption: draft.caption,
+          hashtags: draft.hashtags,
+          media_urls: mediaUrls,
+          media_type: draft.mediaType,
+          duration_seconds: draft.durationSeconds ?? null,
+          tagged_product_id: draft.taggedProductId ?? null,
+          is_sponsored: false,
+        })
+        .select('*')
+        .single()
+      if (error) throw error
+      postCreated = true
+
+      const profileMap = new Map(
+        [...publicProfiles, ...(authProfile ? [authProfile] : [])]
+          .map((profile) => [profile.id, profile] as const),
+      )
+      const productMap = new Map(
+        merchantStores.flatMap((store) => store.products)
+          .map((product) => [product.id, product] as const),
+      )
+      const savedPost = mapPost(data, profileMap, productMap)
+      if (!savedPost) throw new Error('Supabase returned an invalid saved post.')
+      setFeedPosts((posts) => [savedPost, ...posts])
+    } catch (error) {
+      if (uploadedPaths.length && !postCreated) {
+        const { error: cleanupError } = await bucket.remove(uploadedPaths)
+        if (cleanupError) {
+          console.error('Unable to remove uploaded post media after a failed publish.', cleanupError)
+        }
+      }
+      throw error
+    }
   }
 
   const createCodOrder = async (order: CodOrder) => {
@@ -1333,17 +1640,23 @@ function App() {
             <HomePage
               availableCoins={availableCoins}
               locale={locale}
+              currentUser={currentProfile}
+              profiles={publicProfiles}
+              chatContacts={chatContacts}
               isGuest={isGuest}
               onGuestAction={() => setIsGuestGateOpen(true)}
               isBusinessMode={isBusinessMode}
               isVerified={isVerified}
               isExplore={activeSection === 'explore'}
               mainTab={feedTab}
+              contentLoading={contentLoading}
+              contentError={contentError}
               filterResetKey={feedFilterResetKey}
               marketplaceProducts={marketplaceProducts}
               merchantStores={merchantStores}
               posts={feedPosts}
               onPostsChange={setFeedPosts}
+              onCreatePost={createPost}
               followedUserIds={followedUserIds}
               onToggleFollowUser={toggleFollowUser}
               onBoostPost={setBoostPostId}
@@ -1351,6 +1664,8 @@ function App() {
               onClearSearch={() => setFeedSearchQuery('')}
               createPostOpen={createPostOpen}
               onCloseCreatePost={() => setCreatePostOpen(false)}
+              onOpenCreatePost={() => setCreatePostOpen(true)}
+              onOpenStore={() => navigateToProfile()}
               onNavigateProfile={navigateToProfile}
               onCodOrder={createCodOrder}
               onContact={openChatThread}
@@ -1374,6 +1689,8 @@ function App() {
           )}
           {activePage === 'profile' && (
             <ProfilePage
+              currentProfile={currentProfile}
+              posts={feedPosts}
               availableCoins={availableCoins}
               isVerified={isVerified}
               isBusinessMode={isBusinessMode}
@@ -1387,13 +1704,31 @@ function App() {
                 setActiveSection('profile')
                 setProfileSettingsSection(undefined)
               }}
+              onAvatarUpdate={(newAvatarUrl) => {
+                if (authProfile) {
+                  setAuthProfile({ ...authProfile, avatarUrl: newAvatarUrl })
+                }
+                setPublicProfiles((profiles) =>
+                  profiles.map((p) => (p.id === authUser?.id ? { ...p, avatarUrl: newAvatarUrl } : p)),
+                )
+                setFeedPosts((posts) =>
+                  posts.map((post) =>
+                    post.author.id === authUser?.id
+                      ? { ...post, author: { ...post.author, avatar: newAvatarUrl } }
+                      : post,
+                  ),
+                )
+              }}
               verifiedSubscription={verifiedSubscription}
               subscriptionHistory={subscriptionHistory}
-              codOrders={codOrders.filter((order) => order.merchantId === currentFeedUser.id)}
+              codOrders={codOrders.filter((order) => order.merchantId === authUser?.id)}
               marketplaceProducts={marketplaceProducts}
               initialSettingsSection={profileSettingsSection}
               betaUsers={betaUsers}
-              coinBalances={{ ...betaCoinBalances, [currentFeedUser.id]: availableCoins }}
+              coinBalances={{
+                ...betaCoinBalances,
+                ...(currentProfile ? { [currentProfile.id]: availableCoins } : {}),
+              }}
               moderationReports={moderationReports}
               onAdminCoinTopUp={topUpBetaUserCoins}
               onResolveModerationReport={(reportId, action) => {
@@ -1454,6 +1789,7 @@ function App() {
         <BoostModal
           availableCoins={availableCoins}
           initialPostId={boostPostId}
+          userId={authUser?.id ?? ''}
           locale={locale}
           theme={theme}
           onBoost={(postId) =>
@@ -1544,19 +1880,20 @@ function App() {
               </button>
             </header>
             <div className="divide-y divide-[var(--app-border)] overflow-y-auto px-5">
-              {[
-                { icon: Heart, color: 'text-rose-400', title: headerCopy.notifications.likedTitle, detail: headerCopy.notifications.likedDetail },
-                { icon: UsersRound, color: 'text-[#3B82F6]', title: headerCopy.notifications.followerTitle, detail: headerCopy.notifications.followerDetail },
-                { icon: MessageCircle, color: 'text-emerald-400', title: headerCopy.notifications.messageTitle, detail: headerCopy.notifications.messageDetail },
-                { icon: Coins, color: 'text-amber-400', title: headerCopy.notifications.giftTitle, detail: headerCopy.notifications.giftDetail },
-              ].map(({ color, detail, icon: Icon, title }) => (
-                <div className="flex gap-3 py-5" key={title}>
-                  <span className={`grid size-10 shrink-0 place-items-center rounded-full bg-[var(--app-surface)] ${color}`}>
-                    <Icon size={18} />
+              {notificationError && <p className="py-5 text-sm text-rose-300" role="alert">{notificationError}</p>}
+              {!notifications.length && !notificationError && (
+                <p className="py-10 text-center text-sm text-[var(--app-muted)]">
+                  {headerCopy.notifications.empty}
+                </p>
+              )}
+              {notifications.map((notification) => (
+                <div className="flex gap-3 py-5" key={notification.id}>
+                  <span className={`grid size-10 shrink-0 place-items-center rounded-full bg-[var(--app-surface)] ${notification.isRead ? 'text-[var(--app-muted)]' : 'text-[#3B82F6]'}`}>
+                    <Bell size={18} />
                   </span>
                   <div className="min-w-0">
-                    <p className="text-sm font-semibold">{title}</p>
-                    <p className="mt-1 text-xs leading-5 text-[var(--app-muted)]">{detail}</p>
+                    <p className="text-sm font-semibold">{notification.title}</p>
+                    <p className="mt-1 text-xs leading-5 text-[var(--app-muted)]">{notification.body}</p>
                   </div>
                 </div>
               ))}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   BadgeCheck,
 
@@ -26,23 +26,23 @@ import SendGiftModal from '../components/SendGiftModal'
 import ProductStorefrontView from '../components/store/ProductStorefrontView'
 import { buildMarketplaceStores, type MarketplaceStore } from '../data/marketplaceListings'
 import { TUNISIAN_WILAYAS, WILAYA_LABELS } from '../data/tunisiaData'
-import {
-  currentFeedUser,
-  feedMockData,
-  initialHashtagCounts,
-  sanitizeUserInput,
-  trendingHashtags,
-  type PostItem,
-} from '../data/feedMockData'
+import type { PostItem } from '../data/feedMockData'
+import { sanitizeUserInput } from '../utils/sanitizeUserInput'
 import type { Locale } from './authContent'
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
 import type { CodOrder, StoreConfig, StoreProduct, Wilaya } from '../types/store'
 import { recordDiagnostic } from '../utils/healthMonitor'
+import type { PublicProfile } from '../types/profile'
+import type { CreatePostDraft } from '../types/feed'
+import type { ChatContact } from '../components/UnifiedChatView'
 
 type Theme = 'dark' | 'light'
 type HomePageProps = {
   locale: Locale
   theme: Theme
+  currentUser: PublicProfile | null
+  profiles: PublicProfile[]
+  chatContacts: ChatContact[]
   mainTab: 'forYou' | 'following' | 'marketplace'
   isBusinessMode: boolean
   isVerified: boolean
@@ -51,11 +51,14 @@ type HomePageProps = {
   onGuestAction: () => void
   availableCoins: number
   sponsoredPostIds?: string[]
+  contentLoading: boolean
+  contentError: string
   filterResetKey: number
   marketplaceProducts: StoreProduct[]
   merchantStores: StoreConfig[]
   posts: PostItem[]
   onPostsChange: (update: (posts: PostItem[]) => PostItem[]) => void
+  onCreatePost: (draft: CreatePostDraft) => Promise<void>
   followedUserIds: string[]
   onToggleFollowUser: (userId: string) => void
   onNavigateProfile: (settingsSection?: 'preferences' | 'coins' | 'rewards') => void
@@ -65,6 +68,8 @@ type HomePageProps = {
   onClearSearch: () => void
   createPostOpen: boolean
   onCloseCreatePost: () => void
+  onOpenCreatePost: () => void
+  onOpenStore: () => void
   onCodOrder: (order: CodOrder) => Promise<void> | void
   onContact: (storeConfig: StoreConfig, product: StoreProduct, context: string) => void
 }
@@ -75,26 +80,97 @@ const copy = {
   AR: { forYou: 'لك', following: 'تتابعهم', marketplace: 'السوق', create: 'إنشاء منشور', reset: 'إعادة ضبط التصفية', feed: 'الخلاصة', explore: 'استكشف', profile: 'حسابي', settings: 'الإعدادات', likes: 'إعجاب', comments: 'تعليقات', repost: 'إعادة نشر', tip: 'إهداء عملة', sendGift: 'إرسال هدية', share: 'مشاركة في الدردشة', boost: 'ترويج', sponsored: 'ممول', commentPlaceholder: 'اكتب تعليقًا…', send: 'إرسال', close: 'إغلاق', product: 'عرض المنتج', seller: 'مراسلة البائع', buy: 'اشتر الآن (الدفع عند الاستلام)', name: 'الاسم الكامل', wilaya: 'الولاية', city: 'المدينة / المعتمدية', phone: 'رقم هاتف من ٨ أرقام', submitOrder: 'تأكيد طلب الدفع عند الاستلام', phoneError: 'أدخل ٨ أرقام تبدأ بـ 2 أو 4 أو 5 أو 9.', orderSuccess: 'تم استلام الطلب. سيتواصل معك البائع قريبًا.', required: 'أكمل جميع بيانات الطلب.', soldOut: 'نفد المخزون', lowStock: 'مخزون منخفض', available: 'متوفر', shareTitle: 'المشاركة في الدردشة', shareTo: 'اختر محادثة', shared: 'تمت مشاركة المنشور في محادثتك.', tipSent: 'تم إرسال عملة واحدة', video: 'فيديو', photo: 'صورة', play: 'تشغيل الفيديو', pause: 'إيقاف الفيديو', mute: 'كتم الصوت', unmute: 'تشغيل الصوت', noPosts: 'لا توجد منشورات تطابق هذه التصفية.', stories: 'قصص · ٢٤ ساعة', searchShops: 'ابحث عن المتاجر والمنتجات', ownerEdit: 'تعديل الوصف', ownerDelete: 'حذف المنشور', pin: 'تثبيت في الملف', unpin: 'إلغاء التثبيت', save: 'حفظ المنشور', unsave: 'إزالة من المحفوظات', copyLink: 'نسخ الرابط', report: 'إبلاغ', saved: 'تم حفظ المنشور.', unsaved: 'تمت إزالة المنشور من المحفوظات.', copied: 'تم نسخ الرابط.', reported: 'تم إرسال البلاغ للمراجعة.', edited: 'تم تعديل الوصف.', deleted: 'تم حذف المنشور.', pinned: 'تم تثبيت المنشور في ملفك.', unpinned: 'تم إلغاء تثبيت المنشور.', giftTitle: 'إرسال هدية', balance: 'رصيدك', recharge: 'اشحن رصيدك', giftSent: 'تم إرسال الهدية.', size: 'المقاس', color: 'اللون', quantity: 'الكمية', followingEmpty: 'لا تتابع أي حساب بعد', followingNoPosts: 'لا توجد منشورات من الحسابات التي تتابعها بعد', followPrompt: 'تابع صناع المحتوى والمتاجر التونسية الشهيرة لعرض منشوراتهم هنا.', suggestedCreators: 'حسابات مقترحة', followAction: 'متابعة', featuredStores: 'متاجر تونسية مميزة', products: 'المنتجات', allWilayas: 'كل الولايات', trendingVideos: 'فيديوهات رائجة', noProducts: 'لا توجد منتجات متاحة تطابق هذه الفلاتر.' },
 } as const
 
-const sampleComments: Record<string, string[]> = {
-  'profile-1': ['The light here is unreal 💙', 'Need to visit this weekend!'],
-  'soumaya-market': ['These are beautiful!', 'Do you ship to Tunis?'],
-}
-const chats = ['Amira Khelifi', 'Sami Gharbi', 'Nour Ben Amor']
-const formatTime = (time: number) => `${Math.floor(time / 60).toString().padStart(2, '0')}:${Math.floor(time % 60).toString().padStart(2, '0')}`
-const suggestedCreators = [...new Map(
-  feedMockData
-    .filter((post) => post.author.id !== currentFeedUser.id)
-    .map((post) => [post.author.id, post.author] as const),
-).values()]
+const emptyCopy = {
+  EN: {
+    welcomeTitle: 'Welcome to Nextera.',
+    welcomeMessage: 'Be the first to share a post or open your store.',
+    createFirstPost: 'Create your first post',
+    openStore: 'Open your store',
+    emptyMarketplaceTitle: 'No stores or products yet.',
+    emptyMarketplaceMessage: 'Open your store to add the first product.',
+    noCreators: 'No creators to suggest yet.',
+    loadError: 'Unable to load Supabase content. Please try again later.',
+    loading: 'Loading Supabase content…',
+  },
+  FR: {
+    welcomeTitle: 'Bienvenue sur Nextera.',
+    welcomeMessage: 'Soyez le premier à publier ou à ouvrir votre boutique !',
+    createFirstPost: 'Publier votre première publication',
+    openStore: 'Ouvrir votre boutique',
+    emptyMarketplaceTitle: 'Aucune boutique ni aucun produit pour le moment.',
+    emptyMarketplaceMessage: 'Ouvrez votre boutique pour ajouter le premier produit.',
+    noCreators: 'Aucun créateur à suggérer pour le moment.',
+    loadError: 'Impossible de charger le contenu Supabase. Réessayez plus tard.',
+    loading: 'Chargement du contenu Supabase…',
+  },
+  AR: {
+    welcomeTitle: 'مرحبًا بك في نكستيرا.',
+    welcomeMessage: 'كن أول من ينشر أو يفتح متجرًا!',
+    createFirstPost: 'أنشئ أول منشور',
+    openStore: 'افتح متجرك',
+    emptyMarketplaceTitle: 'لا توجد متاجر أو منتجات بعد.',
+    emptyMarketplaceMessage: 'افتح متجرك لإضافة أول منتج.',
+    noCreators: 'لا يوجد صناع محتوى لاقتراحهم بعد.',
+    loadError: 'تعذر تحميل محتوى Supabase. حاول مرة أخرى لاحقًا.',
+    loading: 'جارٍ تحميل محتوى Supabase…',
+  },
+} as const
 
-function HomePage({ locale, theme, mainTab, isBusinessMode, isVerified, isGuest, isExplore, onGuestAction, availableCoins, sponsoredPostIds = [], filterResetKey, marketplaceProducts, merchantStores, posts, onPostsChange, followedUserIds, onToggleFollowUser, onNavigateProfile, onSpendCoins, onBoostPost, searchQuery, onClearSearch, createPostOpen, onCloseCreatePost, onCodOrder, onContact }: HomePageProps) {
+const formatTime = (time: number) => `${Math.floor(time / 60).toString().padStart(2, '0')}:${Math.floor(time % 60).toString().padStart(2, '0')}`
+
+function HomePage({
+  locale,
+  theme,
+  currentUser,
+  profiles,
+  chatContacts,
+  mainTab,
+  isBusinessMode,
+  isVerified,
+  isGuest,
+  isExplore,
+  onGuestAction,
+  availableCoins,
+  sponsoredPostIds = [],
+  contentLoading,
+  contentError,
+  filterResetKey,
+  marketplaceProducts,
+  merchantStores,
+  posts,
+  onPostsChange,
+  onCreatePost,
+  followedUserIds,
+  onToggleFollowUser,
+  onNavigateProfile,
+  onSpendCoins,
+  onBoostPost,
+  searchQuery,
+  onClearSearch,
+  createPostOpen,
+  onCloseCreatePost,
+  onOpenCreatePost,
+  onOpenStore,
+  onCodOrder,
+  onContact,
+}: HomePageProps) {
   const setPosts = onPostsChange
   const [tagState, setTagState] = useState({ filterResetKey, tag: '' })
   const activeTag = tagState.filterResetKey === filterResetKey ? tagState.tag : ''
   const setActiveTag = (tag: string) => setTagState({ filterResetKey, tag })
   const [marketplaceWilaya, setMarketplaceWilaya] = useState<Wilaya | ''>('')
   const [marketplaceSearch, setMarketplaceSearch] = useState('')
-  const [hashtagCounts, setHashtagCounts] = useState(initialHashtagCounts)
+  const hashtagCounts = useMemo(() => posts.reduce<Record<string, number>>((counts, post) => {
+    for (const hashtag of post.hashtags) counts[hashtag] = (counts[hashtag] ?? 0) + 1
+    return counts
+  }, {}), [posts])
+  const trendingTags = useMemo(
+    () => Object.entries(hashtagCounts)
+      .sort(([, left], [, right]) => right - left)
+      .slice(0, 12)
+      .map(([tag]) => tag),
+    [hashtagCounts],
+  )
   const [commentsPost, setCommentsPost] = useState<PostItem | null>(null)
   const [product, setProduct] = useState<{
     item: StoreProduct
@@ -109,14 +185,7 @@ function HomePage({ locale, theme, mainTab, isBusinessMode, isVerified, isGuest,
   const [pinnedPostIds, setPinnedPostIds] = useState<string[]>([])
   const [selectedStory, setSelectedStory] = useState<PostItem | null>(null)
   const [notice, setNotice] = useState('')
-  const [comments, setComments] = useState<Record<string, { text: string; isCurrentUser: boolean }[]>>(
-    () => Object.fromEntries(
-      Object.entries(sampleComments).map(([postId, entries]) => [
-        postId,
-        entries.map((text) => ({ text, isCurrentUser: false })),
-      ]),
-    ),
-  )
+  const [comments, setComments] = useState<Record<string, { text: string; isCurrentUser: boolean }[]>>({})
   const [commentInput, setCommentInput] = useState('')
   const text = copy[locale]
   const requireAccount = () => {
@@ -128,7 +197,7 @@ function HomePage({ locale, theme, mainTab, isBusinessMode, isVerified, isGuest,
   const isAnyModalOpen = Boolean(createPostOpen || commentsPost || product || sharePost || giftPost || editingPost || selectedStory)
   useBodyScrollLock(isAnyModalOpen)
   const postsWithCurrentBadge = posts.map((post) =>
-    post.author.id === currentFeedUser.id
+    post.author.id === currentUser?.id
       ? {
           ...post,
           author: {
@@ -139,7 +208,9 @@ function HomePage({ locale, theme, mainTab, isBusinessMode, isVerified, isGuest,
         }
       : post,
   )
-  const marketplaceStores: MarketplaceStore[] = buildMarketplaceStores(postsWithCurrentBadge, marketplaceProducts, merchantStores)
+  const marketplaceStores: MarketplaceStore[] = buildMarketplaceStores(merchantStores, profiles)
+  const suggestedCreators = profiles.filter((profile) => profile.id !== currentUser?.id)
+  const currentUserName = currentUser?.fullName ?? ''
   const matchesMarketplaceSearch = (value: string) =>
     [marketplaceSearch, searchQuery].every((query) => !query.trim() || value.toLowerCase().includes(query.trim().toLowerCase()))
   const matchingMarketplaceStores = marketplaceStores.filter((store) => {
@@ -235,7 +306,7 @@ function HomePage({ locale, theme, mainTab, isBusinessMode, isVerified, isGuest,
     window.setTimeout(() => setNotice(''), 2600)
   }
   const toggleLike = (post: PostItem) => updatePost(post.id, (item) => ({ ...item, isLiked: !item.isLiked, likesCount: Math.max(0, item.likesCount + (item.isLiked ? -1 : 1)) }))
-  const toggleRepost = (post: PostItem) => updatePost(post.id, (item) => ({ ...item, isReposted: !item.isReposted, repostsCount: Math.max(0, item.repostsCount + (item.isReposted ? -1 : 1)), repostedBy: item.isReposted ? undefined : currentFeedUser.name }))
+  const toggleRepost = (post: PostItem) => updatePost(post.id, (item) => ({ ...item, isReposted: !item.isReposted, repostsCount: Math.max(0, item.repostsCount + (item.isReposted ? -1 : 1)), repostedBy: item.isReposted ? undefined : currentUserName }))
   const sendGift = (coins: number) => {
     if (!requireAccount()) return
     if (!onSpendCoins(coins)) {
@@ -289,15 +360,10 @@ function HomePage({ locale, theme, mainTab, isBusinessMode, isVerified, isGuest,
     window.addEventListener('nextera:moderation-remove', removeReportedComment)
     return () => window.removeEventListener('nextera:moderation-remove', removeReportedComment)
   }, [])
-  const createPost = (post: PostItem) => {
+  const createPost = async (draft: CreatePostDraft) => {
     if (!requireAccount()) return
-    onPostsChange((current) => [post, ...current])
+    await onCreatePost(draft)
     setActiveTag('')
-    setHashtagCounts((current) => {
-      const next = { ...current }
-      for (const tag of post.hashtags) next[tag] = (next[tag] ?? 0) + 1
-      return next
-    })
     showNotice(locale === 'FR' ? 'Publication ajoutée au fil.' : locale === 'AR' ? 'تمت إضافة المنشور إلى الخلاصة.' : 'Post added to your feed.')
   }
   const openStoreProduct = (item: StoreProduct, storeConfig: StoreConfig) => {
@@ -328,7 +394,7 @@ function HomePage({ locale, theme, mainTab, isBusinessMode, isVerified, isGuest,
               <div className="border-b border-[var(--app-border)] px-4 py-4 sm:px-0">
                 <h1 className="text-lg font-bold">{text.trendingVideos}</h1>
                 <div aria-label={text.explore} className="no-scrollbar mt-4 flex min-w-0 gap-2 overflow-x-auto pb-1">
-                  {trendingHashtags.map((tag) => (
+                  {trendingTags.map((tag) => (
                     <button
                       aria-pressed={activeTag === tag || searchQuery.trim() === tag}
                       className={`shrink-0 rounded-full border px-3 py-2 text-xs font-semibold transition ${activeTag === tag || searchQuery.trim() === tag ? 'border-[#3B82F6] bg-[#3B82F6]/10 text-[#3B82F6]' : 'border-[var(--app-border)] text-[var(--app-muted)] hover:border-[#3B82F6]/50 hover:text-[#3B82F6]'}`}
@@ -344,7 +410,7 @@ function HomePage({ locale, theme, mainTab, isBusinessMode, isVerified, isGuest,
                     </button>
                   ))}
                 </div>
-                {(activeTag || trendingHashtags.includes(searchQuery.trim())) && (
+                {(activeTag || trendingTags.includes(searchQuery.trim())) && (
                   <button className="mt-3 rounded-full border border-[#3B82F6]/40 px-3 py-1.5 text-xs font-semibold text-[#3B82F6]" onClick={() => { setActiveTag(''); onClearSearch() }} type="button">
                     {text.reset} · {activeTag || searchQuery.trim()} <X className="ml-1 inline" size={13} />
                   </button>
@@ -357,7 +423,7 @@ function HomePage({ locale, theme, mainTab, isBusinessMode, isVerified, isGuest,
                     (right.likesCount + right.commentsCount + (right.viewsCount ?? 0)) -
                     (left.likesCount + left.commentsCount + (left.viewsCount ?? 0)),
                   )
-                  .map((post) => <PostCard key={post.id} post={post} text={text} isSponsored={post.isSponsored || sponsoredPostIds.includes(post.id)} isOwner={post.author.id === currentFeedUser.id} isSaved={savedPostIds.includes(post.id)} isPinned={pinnedPostIds.includes(post.id)} onLike={() => { if (requireAccount()) toggleLike(post) }} onComment={() => { if (requireAccount()) { setCommentsPost(post); setCommentInput('') } }} onRepost={() => { if (requireAccount()) toggleRepost(post) }} onGift={() => { if (requireAccount()) setGiftPost(post) }} onShare={() => { if (requireAccount()) setSharePost(post) }} onBoost={() => { if (requireAccount()) onBoostPost(post.id) }} onTag={(tag) => setActiveTag(tag)} onProduct={() => openProduct(post)} onEdit={() => { if (requireAccount()) { setEditingPost(post); setEditCaption(post.caption) } }} onDelete={() => { if (!requireAccount()) return; setPosts((current) => current.filter((item) => item.id !== post.id)); showNotice(text.deleted) }} onPin={() => { if (!requireAccount()) return; const isCurrentlyPinned = pinnedPostIds.includes(post.id); setPinnedPostIds((current) => current.includes(post.id) ? current.filter((id) => id !== post.id) : [post.id, ...current]); showNotice(isCurrentlyPinned ? text.unpinned : text.pinned) }} onSave={() => { if (!requireAccount()) return; const isCurrentlySaved = savedPostIds.includes(post.id); setSavedPostIds((current) => current.includes(post.id) ? current.filter((id) => id !== post.id) : [...current, post.id]); showNotice(isCurrentlySaved ? text.unsaved : text.saved) }} onCopy={() => { if (requireAccount()) void copyPostLink(post.id) }} onReport={() => { if (!requireAccount()) return; const alert = { postId: post.id, createdAt: new Date().toISOString() }; setModerationAlerts((current) => [...current, alert]); window.dispatchEvent(new CustomEvent('nextera:moderation-alert', { detail: alert })); console.info('Moderation report queued', alert); showNotice(text.reported) }} />)}
+                  .map((post) => <PostCard key={post.id} post={post} text={text} isSponsored={post.isSponsored || sponsoredPostIds.includes(post.id)} isOwner={post.author.id === currentUser?.id} isSaved={savedPostIds.includes(post.id)} isPinned={pinnedPostIds.includes(post.id)} onLike={() => { if (requireAccount()) toggleLike(post) }} onComment={() => { if (requireAccount()) { setCommentsPost(post); setCommentInput('') } }} onRepost={() => { if (requireAccount()) toggleRepost(post) }} onGift={() => { if (requireAccount()) setGiftPost(post) }} onShare={() => { if (requireAccount()) setSharePost(post) }} onBoost={() => { if (requireAccount()) onBoostPost(post.id) }} onTag={(tag) => setActiveTag(tag)} onProduct={() => openProduct(post)} onEdit={() => { if (requireAccount()) { setEditingPost(post); setEditCaption(post.caption) } }} onDelete={() => { if (!requireAccount()) return; setPosts((current) => current.filter((item) => item.id !== post.id)); showNotice(text.deleted) }} onPin={() => { if (!requireAccount()) return; const isCurrentlyPinned = pinnedPostIds.includes(post.id); setPinnedPostIds((current) => current.includes(post.id) ? current.filter((id) => id !== post.id) : [post.id, ...current]); showNotice(isCurrentlyPinned ? text.unpinned : text.pinned) }} onSave={() => { if (!requireAccount()) return; const isCurrentlySaved = savedPostIds.includes(post.id); setSavedPostIds((current) => current.includes(post.id) ? current.filter((id) => id !== post.id) : [...current, post.id]); showNotice(isCurrentlySaved ? text.unsaved : text.saved) }} onCopy={() => { if (requireAccount()) void copyPostLink(post.id) }} onReport={() => { if (!requireAccount()) return; const alert = { postId: post.id, createdAt: new Date().toISOString() }; setModerationAlerts((current) => [...current, alert]); window.dispatchEvent(new CustomEvent('nextera:moderation-alert', { detail: alert })); console.info('Moderation report queued', alert); showNotice(text.reported) }} />)}
                 {!filteredPosts.some((post) => post.mediaType === 'video') && <p className="px-5 py-16 text-center text-sm text-[var(--app-muted)]">{text.noPosts}</p>}
               </section>
             </section>
@@ -391,6 +457,15 @@ function HomePage({ locale, theme, mainTab, isBusinessMode, isVerified, isGuest,
                   </select>
                 </label>
               </div>
+              {contentError && <p className="mt-4 rounded-xl border border-rose-400/30 bg-rose-400/5 p-4 text-sm text-rose-300" role="alert">{emptyCopy[locale].loadError}</p>}
+              {contentLoading && marketplaceStores.length === 0 && <p aria-live="polite" className="py-8 text-center text-sm text-[var(--app-muted)]">{emptyCopy[locale].loading}</p>}
+              {!contentLoading && !contentError && marketplaceStores.length === 0 && (
+                <section className="mt-5 rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface)] p-5 sm:p-6">
+                  <h2 className="text-base font-bold">{emptyCopy[locale].emptyMarketplaceTitle}</h2>
+                  <p className="mt-2 text-sm leading-6 text-[var(--app-muted)]">{emptyCopy[locale].emptyMarketplaceMessage}</p>
+                  <button className="mt-4 min-h-11 rounded-lg bg-[#3B82F6] px-4 text-sm font-semibold text-white" onClick={onOpenStore} type="button">{emptyCopy[locale].openStore}</button>
+                </section>
+              )}
               <h2 className="mt-6 text-base font-bold">{text.featuredStores}</h2>
               <div className="mt-3 grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
                 {matchingMarketplaceStores.map((store) => {
@@ -433,7 +508,7 @@ function HomePage({ locale, theme, mainTab, isBusinessMode, isVerified, isGuest,
                   </button>
                 ))}
               </div>
-              {!matchingMarketplaceProducts.length && <p className="py-12 text-center text-sm text-[var(--app-muted)]">{text.noProducts}</p>}
+              {!contentLoading && marketplaceStores.length > 0 && !matchingMarketplaceProducts.length && <p className="py-12 text-center text-sm text-[var(--app-muted)]">{text.noProducts}</p>}
             </section>
           ) : mainTab === 'following' && followedPosts.length === 0 ? (
             <section aria-labelledby="following-empty-title" className="m-3 rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface)] p-4 sm:m-0 sm:mt-4 sm:p-6">
@@ -459,6 +534,7 @@ function HomePage({ locale, theme, mainTab, isBusinessMode, isVerified, isGuest,
                       </button>
                     </div>
                   ))}
+                {!suggestedCreators.length && <p className="text-sm text-[var(--app-muted)]">{emptyCopy[locale].noCreators}</p>}
               </div>
             </section>
           ) : (
@@ -470,8 +546,20 @@ function HomePage({ locale, theme, mainTab, isBusinessMode, isVerified, isGuest,
                   {stories.map((story) => <button className="flex shrink-0 flex-col items-center gap-2" key={story.id} onClick={() => setSelectedStory(story)} type="button"><span className="rounded-full bg-gradient-to-tr from-[#3B82F6] to-sky-300 p-[2px]"><img alt="" className="size-14 rounded-full border-2 border-[var(--app-background)] object-cover" src={story.author.avatar} /></span><span className="max-w-16 truncate text-[11px] text-[var(--app-muted)]">{story.author.name.split(' ')[0]}</span></button>)}
                 </div>
               </section>}
+              {contentError && <p className="m-3 rounded-xl border border-rose-400/30 bg-rose-400/5 p-4 text-sm text-rose-300 sm:m-0 sm:mt-4" role="alert">{emptyCopy[locale].loadError}</p>}
+              {contentLoading && posts.length === 0 && <p aria-live="polite" className="px-5 py-16 text-center text-sm text-[var(--app-muted)]">{emptyCopy[locale].loading}</p>}
+              {!contentLoading && !contentError && posts.length === 0 && (
+                <section className="m-3 rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface)] p-5 sm:m-0 sm:mt-4 sm:p-6">
+                  <h1 className="text-lg font-bold">{emptyCopy[locale].welcomeTitle}</h1>
+                  <p className="mt-2 text-sm leading-6 text-[var(--app-muted)]">{emptyCopy[locale].welcomeMessage}</p>
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    <button className="min-h-11 rounded-lg bg-[#3B82F6] px-4 text-sm font-semibold text-white" onClick={onOpenCreatePost} type="button">{emptyCopy[locale].createFirstPost}</button>
+                    <button className="min-h-11 rounded-lg border border-[var(--app-border)] px-4 text-sm font-semibold" onClick={onOpenStore} type="button">{emptyCopy[locale].openStore}</button>
+                  </div>
+                </section>
+              )}
               <section aria-label={text.feed} className="min-w-0 w-full max-w-full overflow-x-clip divide-y divide-[var(--app-border)]">
-                {feedDisplayItems.map(({ key, post, isSponsored }) => <PostCard key={key} post={post} text={text} isSponsored={isSponsored} isOwner={post.author.id === currentFeedUser.id} isSaved={savedPostIds.includes(post.id)} isPinned={pinnedPostIds.includes(post.id)} onLike={() => { if (requireAccount()) toggleLike(post) }} onComment={() => { if (requireAccount()) { setCommentsPost(post); setCommentInput('') } }} onRepost={() => { if (requireAccount()) toggleRepost(post) }} onGift={() => { if (requireAccount()) setGiftPost(post) }} onShare={() => { if (requireAccount()) setSharePost(post) }} onBoost={() => { if (requireAccount()) onBoostPost(post.id) }} onTag={(tag) => setActiveTag(tag)} onProduct={() => openProduct(post)} onEdit={() => { if (requireAccount()) { setEditingPost(post); setEditCaption(post.caption) } }} onDelete={() => { if (!requireAccount()) return; setPosts((current) => current.filter((item) => item.id !== post.id)); showNotice(text.deleted) }} onPin={() => { if (!requireAccount()) return; const isCurrentlyPinned = pinnedPostIds.includes(post.id); setPinnedPostIds((current) => current.includes(post.id) ? current.filter((id) => id !== post.id) : [post.id, ...current]); showNotice(isCurrentlyPinned ? text.unpinned : text.pinned) }} onSave={() => { if (!requireAccount()) return; const isCurrentlySaved = savedPostIds.includes(post.id); setSavedPostIds((current) => current.includes(post.id) ? current.filter((id) => id !== post.id) : [...current, post.id]); showNotice(isCurrentlySaved ? text.unsaved : text.saved) }} onCopy={() => { if (requireAccount()) void copyPostLink(post.id) }} onReport={() => { if (!requireAccount()) return; const alert = { postId: post.id, createdAt: new Date().toISOString() }; setModerationAlerts((current) => [...current, alert]); window.dispatchEvent(new CustomEvent('nextera:moderation-alert', { detail: alert })); console.info('Moderation report queued', alert); showNotice(text.reported) }} />)}
+                {feedDisplayItems.map(({ key, post, isSponsored }) => <PostCard key={key} post={post} text={text} isSponsored={isSponsored} isOwner={post.author.id === currentUser?.id} isSaved={savedPostIds.includes(post.id)} isPinned={pinnedPostIds.includes(post.id)} onLike={() => { if (requireAccount()) toggleLike(post) }} onComment={() => { if (requireAccount()) { setCommentsPost(post); setCommentInput('') } }} onRepost={() => { if (requireAccount()) toggleRepost(post) }} onGift={() => { if (requireAccount()) setGiftPost(post) }} onShare={() => { if (requireAccount()) setSharePost(post) }} onBoost={() => { if (requireAccount()) onBoostPost(post.id) }} onTag={(tag) => setActiveTag(tag)} onProduct={() => openProduct(post)} onEdit={() => { if (requireAccount()) { setEditingPost(post); setEditCaption(post.caption) } }} onDelete={() => { if (!requireAccount()) return; setPosts((current) => current.filter((item) => item.id !== post.id)); showNotice(text.deleted) }} onPin={() => { if (!requireAccount()) return; const isCurrentlyPinned = pinnedPostIds.includes(post.id); setPinnedPostIds((current) => current.includes(post.id) ? current.filter((id) => id !== post.id) : [post.id, ...current]); showNotice(isCurrentlyPinned ? text.unpinned : text.pinned) }} onSave={() => { if (!requireAccount()) return; const isCurrentlySaved = savedPostIds.includes(post.id); setSavedPostIds((current) => current.includes(post.id) ? current.filter((id) => id !== post.id) : [...current, post.id]); showNotice(isCurrentlySaved ? text.unsaved : text.saved) }} onCopy={() => { if (requireAccount()) void copyPostLink(post.id) }} onReport={() => { if (!requireAccount()) return; const alert = { postId: post.id, createdAt: new Date().toISOString() }; setModerationAlerts((current) => [...current, alert]); window.dispatchEvent(new CustomEvent('nextera:moderation-alert', { detail: alert })); console.info('Moderation report queued', alert); showNotice(text.reported) }} />)}
                 {filteredPosts.length === 0 && <p className="px-5 py-16 text-center text-sm text-[var(--app-muted)]">{text.noPosts}</p>}
               </section>
             </>
@@ -479,7 +567,7 @@ function HomePage({ locale, theme, mainTab, isBusinessMode, isVerified, isGuest,
         </div>
       </main>
       {notice && <div className="fixed bottom-20 left-1/2 z-[90] -translate-x-1/2 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-4 py-3 text-sm shadow-xl" role="status">{notice}</div>}
-      {createPostOpen && <CreatePostModal hashtagCounts={hashtagCounts} isBusinessMode={isBusinessMode} locale={locale} onClose={onCloseCreatePost} onCreate={createPost} />}
+      {createPostOpen && <CreatePostModal hashtagCounts={hashtagCounts} isBusinessMode={isBusinessMode} locale={locale} products={marketplaceProducts} onClose={onCloseCreatePost} onCreate={createPost} />}
       {giftPost && <SendGiftModal availableCoins={availableCoins} locale={locale} onClose={() => setGiftPost(null)} onRecharge={() => { setGiftPost(null); onNavigateProfile('coins') }} onSend={sendGift} />}
       {selectedStory && <div className="fixed inset-0 z-[70] grid w-full max-w-full place-items-center overflow-x-clip bg-black p-3 sm:p-6" onClick={() => setSelectedStory(null)}><section aria-label={text.stories} aria-modal="true" className="relative my-auto h-[min(90dvh,780px)] w-full max-w-[430px] overflow-hidden rounded-2xl bg-black" onClick={(event) => event.stopPropagation()} role="dialog"><img alt="" className="absolute inset-0 size-full object-cover" src={selectedStory.mediaUrls[0]} /><div className="absolute inset-0 bg-gradient-to-b from-black/60 via-transparent to-black/50" /><div className="absolute inset-x-4 top-4 flex items-center justify-between gap-2 text-white"><span className="flex min-w-0 items-center gap-2"><img alt="" className="size-9 shrink-0 rounded-full object-cover" src={selectedStory.author.avatar} /><span className="truncate">{selectedStory.author.name} · 22h</span></span><button aria-label={text.close} className="shrink-0" onClick={() => setSelectedStory(null)} type="button"><X size={20} /></button></div><p className="absolute bottom-8 left-4 right-4 text-center text-sm text-white">{selectedStory.caption}</p></section></div>}
       {editingPost && <div className="fixed inset-0 z-[70] grid w-full max-w-full place-items-center overflow-x-clip overflow-y-auto bg-black/65 p-3 sm:p-6" onClick={() => setEditingPost(null)}><section aria-labelledby="edit-caption-title" aria-modal="true" className="my-auto max-h-[90dvh] w-full max-w-lg overflow-x-clip overflow-y-auto rounded-2xl border border-[var(--app-border)] bg-[var(--app-background)] p-3 shadow-2xl sm:p-6" onClick={(event) => event.stopPropagation()} role="dialog"><h2 className="text-lg font-bold" id="edit-caption-title">{text.ownerEdit}</h2><textarea className="mt-4 min-h-32 w-full min-w-0 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] p-3 text-sm" dir="auto" maxLength={2000} onChange={(event) => setEditCaption(sanitizeUserInput(event.target.value, 2000))} value={editCaption} /><div className="mt-4 flex flex-wrap justify-end gap-2"><button className="min-h-10 rounded-lg border border-[var(--app-border)] px-4 text-sm" onClick={() => setEditingPost(null)} type="button">{text.close}</button><button className="min-h-10 rounded-lg bg-[#3B82F6] px-4 text-sm font-semibold text-white" onClick={() => { const caption = sanitizeUserInput(editCaption.trim()); if (!caption) return; updatePost(editingPost.id, (post) => ({ ...post, caption, hashtags: Array.from(new Set(caption.match(/#[\p{L}\p{N}_]+/gu) ?? [])) })); setEditingPost(null); showNotice(text.edited) }} type="button">{text.ownerEdit}</button></div></section></div>}
@@ -507,7 +595,7 @@ function HomePage({ locale, theme, mainTab, isBusinessMode, isVerified, isGuest,
                 <div className="rounded-lg bg-[var(--app-surface)] p-3 text-sm" dir="auto" key={`${commentsPost.id}-${index}`}>
                   {comment.isCurrentUser && (
                     <p className="mb-1 flex items-center gap-1 font-semibold">
-                      {currentFeedUser.name}
+                      {currentUserName}
                       {isVerified && <BadgeCheck className="text-[#3B82F6]" fill="currentColor" size={14} />}
                     </p>
                   )}
@@ -561,7 +649,7 @@ function HomePage({ locale, theme, mainTab, isBusinessMode, isVerified, isGuest,
           </section>
         </div>
       )}
-      {sharePost && <div className="fixed inset-0 z-[60] grid w-full max-w-full place-items-center overflow-x-clip bg-black/60 p-3 sm:p-6" onClick={() => setSharePost(null)}><section aria-labelledby="share-title" aria-modal="true" className="w-full max-w-sm overflow-x-clip rounded-xl border border-[var(--app-border)] bg-[var(--app-background)] p-3 sm:p-6" onClick={(event) => event.stopPropagation()} role="dialog"><div className="flex min-w-0 items-center justify-between gap-2"><h2 className="min-w-0 font-bold" id="share-title">{text.shareTitle}</h2><button aria-label={text.close} className="shrink-0" onClick={() => setSharePost(null)} type="button"><X size={18} /></button></div><p className="mt-4 text-sm text-[var(--app-muted)]">{text.shareTo}</p><div className="mt-3 space-y-2">{chats.map((chat) => <button className="flex min-h-11 w-full min-w-0 items-center justify-between gap-2 rounded-lg bg-[var(--app-surface)] px-3 text-left text-sm" key={chat} onClick={() => { showNotice(text.shared); setSharePost(null) }} type="button"><span className="truncate">{chat}</span><Send className="shrink-0" size={15} /></button>)}</div></section></div>}
+      {sharePost && <div className="fixed inset-0 z-[60] grid w-full max-w-full place-items-center overflow-x-clip bg-black/60 p-3 sm:p-6" onClick={() => setSharePost(null)}><section aria-labelledby="share-title" aria-modal="true" className="w-full max-w-sm overflow-x-clip rounded-xl border border-[var(--app-border)] bg-[var(--app-background)] p-3 sm:p-6" onClick={(event) => event.stopPropagation()} role="dialog"><div className="flex min-w-0 items-center justify-between gap-2"><h2 className="min-w-0 font-bold" id="share-title">{text.shareTitle}</h2><button aria-label={text.close} className="shrink-0" onClick={() => setSharePost(null)} type="button"><X size={18} /></button></div><p className="mt-4 text-sm text-[var(--app-muted)]">{text.shareTo}</p><div className="mt-3 space-y-2">{chatContacts.map((chat) => <button className="flex min-h-11 w-full min-w-0 items-center justify-between gap-2 rounded-lg bg-[var(--app-surface)] px-3 text-left text-sm" key={chat.id} onClick={() => { showNotice(text.shared); setSharePost(null) }} type="button"><span className="truncate">{chat.name}</span><Send className="shrink-0" size={15} /></button>)}</div></section></div>}
     </div>
   )
 }

@@ -1,29 +1,27 @@
 import { useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { ImagePlus, Plus, X } from 'lucide-react'
-import { currentFeedUser, sanitizeUserInput, type PostItem } from '../data/feedMockData'
+import { sanitizeUserInput } from '../utils/sanitizeUserInput'
 import type { Locale } from '../pages/authContent'
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
+import type { CreatePostDraft } from '../types/feed'
+import type { StoreProduct } from '../types/store'
 
 const copy = {
-  EN: { title: 'Create a post', caption: 'Caption', placeholder: 'Share a moment from Tunisia…', media: 'Choose video or photos', hashtags: 'Hashtags', addTag: 'Add hashtag', suggestions: 'Trending in Tunisia', product: 'Tag Product from My Store', publish: 'Share post', cancel: 'Cancel', limit: 'Videos must be 180 seconds or shorter. Add up to 10 hashtags.', tooLong: 'This video is longer than 180 seconds.', invalid: 'Choose one video or up to 10 photos of the same type.', required: 'Add media and a caption to continue.', quantity: 'Enable quantity', sizes: 'Enable sizes', colors: 'Enable colors', sizesPlaceholder: 'S, M, L, XL', colorsPlaceholder: 'Blue, White, Black' },
-  FR: { title: 'Créer une publication', caption: 'Légende', placeholder: 'Partagez un moment de Tunisie…', media: 'Choisir une vidéo ou des photos', hashtags: 'Hashtags', addTag: 'Ajouter un hashtag', suggestions: 'Tendances en Tunisie', product: 'Identifier un produit de ma boutique', publish: 'Publier', cancel: 'Annuler', limit: 'Les vidéos ne dépassent pas 180 secondes. Ajoutez jusqu’à 10 hashtags.', tooLong: 'Cette vidéo dépasse 180 secondes.', invalid: 'Choisissez une vidéo ou jusqu’à 10 photos du même type.', required: 'Ajoutez un média et une légende pour continuer.', quantity: 'Activer la quantité', sizes: 'Activer les tailles', colors: 'Activer les couleurs', sizesPlaceholder: 'S, M, L, XL', colorsPlaceholder: 'Bleu, blanc, noir' },
-  AR: { title: 'إنشاء منشور', caption: 'الوصف', placeholder: 'شارك لحظة من تونس…', media: 'اختر فيديو أو صورًا', hashtags: 'وسوم', addTag: 'أضف وسمًا', suggestions: 'الأكثر رواجًا في تونس', product: 'إضافة منتج من متجري', publish: 'نشر', cancel: 'إلغاء', limit: 'يجب ألا يتجاوز الفيديو ١٨٠ ثانية. أضف حتى ١٠ وسوم.', tooLong: 'مدة الفيديو تتجاوز ١٨٠ ثانية.', invalid: 'اختر فيديو واحدًا أو حتى ١٠ صور من النوع نفسه.', required: 'أضف وسائط ووصفًا للمتابعة.', quantity: 'تفعيل الكمية', sizes: 'تفعيل المقاسات', colors: 'تفعيل الألوان', sizesPlaceholder: 'S, M, L, XL', colorsPlaceholder: 'أزرق، أبيض، أسود' },
+  EN: { title: 'Create a post', caption: 'Caption', placeholder: 'Share a moment from Tunisia…', media: 'Choose video or photos', hashtags: 'Hashtags', addTag: 'Add hashtag', suggestions: 'Hashtags in posts', product: 'Tag Product from My Store', noProducts: 'No products in your store yet.', publish: 'Share post', cancel: 'Cancel', limit: 'Videos must be 180 seconds or shorter. Add up to 10 hashtags.', tooLong: 'This video is longer than 180 seconds.', invalid: 'Choose one video or up to 10 photos of the same type.', required: 'Add media and a caption to continue.', publishError: 'The post could not be saved. Please try again.', quantity: 'Enable quantity', sizes: 'Enable sizes', colors: 'Enable colors', sizesPlaceholder: 'S, M, L, XL', colorsPlaceholder: 'Blue, White, Black' },
+  FR: { title: 'Créer une publication', caption: 'Légende', placeholder: 'Partagez un moment de Tunisie…', media: 'Choisir une vidéo ou des photos', hashtags: 'Hashtags', addTag: 'Ajouter un hashtag', suggestions: 'Hashtags des publications', product: 'Identifier un produit de ma boutique', noProducts: 'Votre boutique ne contient pas encore de produits.', publish: 'Publier', cancel: 'Annuler', limit: 'Les vidéos ne dépassent pas 180 secondes. Ajoutez jusqu’à 10 hashtags.', tooLong: 'Cette vidéo dépasse 180 secondes.', invalid: 'Choisissez une vidéo ou jusqu’à 10 photos du même type.', required: 'Ajoutez un média et une légende pour continuer.', publishError: 'La publication n’a pas pu être enregistrée. Réessayez.', quantity: 'Activer la quantité', sizes: 'Activer les tailles', colors: 'Activer les couleurs', sizesPlaceholder: 'S, M, L, XL', colorsPlaceholder: 'Bleu, blanc, noir' },
+  AR: { title: 'إنشاء منشور', caption: 'الوصف', placeholder: 'شارك لحظة من تونس…', media: 'اختر فيديو أو صورًا', hashtags: 'وسوم', addTag: 'أضف وسمًا', suggestions: 'وسوم المنشورات', product: 'إضافة منتج من متجري', noProducts: 'لا توجد منتجات في متجرك بعد.', publish: 'نشر', cancel: 'إلغاء', limit: 'يجب ألا يتجاوز الفيديو ١٨٠ ثانية. أضف حتى ١٠ وسوم.', tooLong: 'مدة الفيديو تتجاوز ١٨٠ ثانية.', invalid: 'اختر فيديو واحدًا أو حتى ١٠ صور من النوع نفسه.', required: 'أضف وسائط ووصفًا للمتابعة.', publishError: 'تعذر حفظ المنشور. حاول مرة أخرى.', quantity: 'تفعيل الكمية', sizes: 'تفعيل المقاسات', colors: 'تفعيل الألوان', sizesPlaceholder: 'S, M, L, XL', colorsPlaceholder: 'أزرق، أبيض، أسود' },
 } as const
-
-const products = [
-  { id: 'yasmine-print', title: 'Sidi Bou art print', priceTND: 32, images: ['https://images.unsplash.com/photo-1533105079780-92b9be482077?auto=format&fit=crop&w=1080&q=85'], description: 'Locally printed art card inspired by Sidi Bou Said.', stockStatus: 'in-stock' as const },
-  { id: 'yasmine-tote', title: 'Blue Medina tote', priceTND: 45, images: ['https://images.unsplash.com/photo-1544816155-12df9643f363?auto=format&fit=crop&w=1080&q=85'], description: 'Everyday cotton tote featuring a Tunisian blue-door illustration.', stockStatus: 'in-stock' as const },
-]
 
 type CreatePostModalProps = {
   locale: Locale
   isBusinessMode: boolean
   hashtagCounts: Record<string, number>
+  products: StoreProduct[]
   onClose: () => void
-  onCreate: (post: PostItem) => void
+  onCreate: (draft: CreatePostDraft) => Promise<void>
 }
 
-function CreatePostModal({ locale, isBusinessMode, hashtagCounts, onClose, onCreate }: CreatePostModalProps) {
+function CreatePostModal({ locale, isBusinessMode, hashtagCounts, products, onClose, onCreate }: CreatePostModalProps) {
   const [files, setFiles] = useState<File[]>([])
   const [previewUrls, setPreviewUrls] = useState<string[]>([])
   const [videoDuration, setVideoDuration] = useState<number>()
@@ -83,7 +81,7 @@ function CreatePostModal({ locale, isBusinessMode, hashtagCounts, onClose, onCre
     setTagInput('')
   }
 
-  const submit = (event: FormEvent<HTMLFormElement>) => {
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const safeCaption = sanitizeUserInput(caption.trim())
     const options = (value: string) => value.split(',').map((item) => sanitizeUserInput(item.trim(), 40)).filter(Boolean)
@@ -96,31 +94,22 @@ function CreatePostModal({ locale, isBusinessMode, hashtagCounts, onClose, onCre
       return
     }
     const mediaType = files[0].type.startsWith('video/') ? 'video' : 'photo'
-    const selectedProduct = isBusinessMode ? products.find((product) => product.id === productId) : undefined
-    const chosenProduct = selectedProduct ? {
-      ...selectedProduct,
-      quantityEnabled,
-      sizes: sizesEnabled ? options(sizesInput) : undefined,
-      colors: colorsEnabled ? options(colorsInput) : undefined,
-    } : undefined
     const combinedCaption = `${safeCaption} ${tags.join(' ')}`.trim()
     const hashtags = Array.from(new Set(combinedCaption.match(/#[\p{L}\p{N}_]+/gu) ?? []))
-    onCreate({
-      id: crypto.randomUUID(),
-      author: { ...currentFeedUser, isBusinessMode },
-      mediaType,
-      mediaUrls: previewUrls,
-      durationSeconds: mediaType === 'video' ? videoDuration : undefined,
-      caption: sanitizeUserInput(combinedCaption),
-      hashtags,
-      likesCount: 0,
-      commentsCount: 0,
-      repostsCount: 0,
-      isLiked: false,
-      isReposted: false,
-      isSponsored: false,
-      taggedProduct: chosenProduct,
-    })
+    try {
+      await onCreate({
+        caption: sanitizeUserInput(combinedCaption),
+        hashtags,
+        files,
+        mediaType,
+        ...(mediaType === 'video' ? { durationSeconds: videoDuration } : {}),
+        ...(isBusinessMode && productId ? { taggedProductId: productId } : {}),
+      })
+    } catch (submitError) {
+      console.error('Unable to publish post.', submitError)
+      setError(submitError instanceof Error ? submitError.message : text.publishError)
+      return
+    }
     previewUrls.forEach((url) => URL.revokeObjectURL(url))
     setFiles([])
     setPreviewUrls([])
@@ -150,7 +139,7 @@ function CreatePostModal({ locale, isBusinessMode, hashtagCounts, onClose, onCre
             <div className="mt-2 flex flex-wrap gap-2">{tags.map((tag) => <button className="rounded-full bg-[#3B82F6]/12 px-3 py-1 text-xs font-semibold text-[#3B82F6]" key={tag} onClick={() => setTags((current) => current.filter((item) => item !== tag))} type="button">{tag} ×</button>)}</div>
             <p className="mt-3 text-xs text-[var(--app-muted)]">{text.suggestions}</p><ol className="mt-2 space-y-1">{trending.map(([tag, count], index) => <li key={tag}><button className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left text-sm hover:bg-[var(--app-surface)]" onClick={() => addTag(tag)} type="button"><span className="w-5 text-xs text-[var(--app-muted)]">{index + 1}</span><span className="flex-1 text-[#3B82F6]">{tag}</span><span className="text-xs text-[var(--app-muted)]">({count.toLocaleString('en-US')})</span></button></li>)}</ol>
           </section>
-          {isBusinessMode && <div><label className="block text-sm font-semibold">{text.product}<select className="mt-2 min-h-11 w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 text-sm" onChange={(event) => setProductId(event.target.value)} value={productId}><option value="">—</option>{products.map((product) => <option key={product.id} value={product.id}>{product.title} · {product.priceTND.toFixed(3)} TND</option>)}</select></label>          {productId && <fieldset className="mt-3 space-y-3 rounded-xl bg-[var(--app-surface)] p-4"><legend className="text-xs font-semibold">{text.product}</legend><label className="flex items-center gap-2 text-sm"><input checked={quantityEnabled} className="accent-[#3B82F6]" onChange={(event) => setQuantityEnabled(event.target.checked)} type="checkbox" />{text.quantity}</label><label className="flex items-center gap-2 text-sm"><input checked={sizesEnabled} className="accent-[#3B82F6]" onChange={(event) => setSizesEnabled(event.target.checked)} type="checkbox" />{text.sizes}</label>{sizesEnabled && <input aria-label={text.sizes} className="min-h-11 w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-background)] px-3 text-sm" dir="auto" maxLength={500} onChange={(event) => setSizesInput(sanitizeUserInput(event.target.value, 500))} placeholder={text.sizesPlaceholder} value={sizesInput} />}<label className="flex items-center gap-2 text-sm"><input checked={colorsEnabled} className="accent-[#3B82F6]" onChange={(event) => setColorsEnabled(event.target.checked)} type="checkbox" />{text.colors}</label>{colorsEnabled && <input aria-label={text.colors} className="min-h-11 w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-background)] px-3 text-sm" dir="auto" maxLength={500} onChange={(event) => setColorsInput(sanitizeUserInput(event.target.value, 500))} placeholder={text.colorsPlaceholder} value={colorsInput} />}</fieldset>}</div>}
+          {isBusinessMode && <div><label className="block text-sm font-semibold">{text.product}<select className="mt-2 min-h-11 w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 text-sm" onChange={(event) => setProductId(event.target.value)} value={productId}><option value="">—</option>{products.map((product) => <option key={product.id} value={product.id}>{product.title} · {product.price.toFixed(3)} TND</option>)}</select></label>{products.length === 0 && <p className="mt-2 text-xs text-[var(--app-muted)]">{text.noProducts}</p>}{productId && <fieldset className="mt-3 space-y-3 rounded-xl bg-[var(--app-surface)] p-4"><legend className="text-xs font-semibold">{text.product}</legend><label className="flex items-center gap-2 text-sm"><input checked={quantityEnabled} className="accent-[#3B82F6]" onChange={(event) => setQuantityEnabled(event.target.checked)} type="checkbox" />{text.quantity}</label><label className="flex items-center gap-2 text-sm"><input checked={sizesEnabled} className="accent-[#3B82F6]" onChange={(event) => setSizesEnabled(event.target.checked)} type="checkbox" />{text.sizes}</label>{sizesEnabled && <input aria-label={text.sizes} className="min-h-11 w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-background)] px-3 text-sm" dir="auto" maxLength={500} onChange={(event) => setSizesInput(sanitizeUserInput(event.target.value, 500))} placeholder={text.sizesPlaceholder} value={sizesInput} />}<label className="flex items-center gap-2 text-sm"><input checked={colorsEnabled} className="accent-[#3B82F6]" onChange={(event) => setColorsEnabled(event.target.checked)} type="checkbox" />{text.colors}</label>{colorsEnabled && <input aria-label={text.colors} className="min-h-11 w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-background)] px-3 text-sm" dir="auto" maxLength={500} onChange={(event) => setColorsInput(sanitizeUserInput(event.target.value, 500))} placeholder={text.colorsPlaceholder} value={colorsInput} />}</fieldset>}</div>}
           {error && <p className="text-sm text-rose-400" role="alert">{error}</p>}
           <div className="flex justify-end gap-2"><button className="min-h-10 rounded-lg border border-[var(--app-border)] px-4 text-sm font-semibold" onClick={close} type="button">{text.cancel}</button><button className="min-h-10 rounded-lg bg-[#3B82F6] px-5 text-sm font-bold text-white hover:bg-blue-500" type="submit">{text.publish}</button></div>
         </form>

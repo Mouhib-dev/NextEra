@@ -14,32 +14,48 @@ import {
   X,
   Zap,
 } from 'lucide-react'
-import { sanitizeUserInput } from '../data/feedMockData'
+import { supabase } from '../lib/supabase'
+import { sanitizeUserInput } from '../utils/sanitizeUserInput'
 import SettingsModal from '../components/SettingsModal'
 import MerchantStoreBuilder from '../components/store/MerchantStoreBuilder'
 import { getProfileCopy } from './profileContent'
-import {
-  profileMockData,
-  tunisianGifts,
-  type ProfilePost,
-} from '../data/profileMockData'
 import type { Locale } from './authContent'
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
 import type { CodOrder, StoreConfig, StoreProduct } from '../types/store'
 import type { SubscriptionHistoryEntry, VerifiedSubscription } from '../types/account'
 import type { BetaUser, ModerationReport } from '../components/admin/SuperAdminDashboard'
+import type { PublicProfile } from '../types/profile'
+import type { PostItem } from '../data/feedMockData'
 
 type Theme = 'dark' | 'light'
 type ContentTab = 'videos' | 'photos'
 type ProfileTab = 'posts' | 'store'
 type SettingsSection = 'preferences' | 'coins' | 'rewards'
 type ProfileHighlight = { id: string; title: string; image: string }
+type ProfilePost = {
+  id: string
+  type: 'video' | 'photo'
+  image: string
+  caption: string
+  likes: number
+  views?: number
+}
+const tunisianGifts = [
+  { name: 'Arabic Coffee', icon: '☕', coins: 10 },
+  { name: 'Jasmine', icon: '🌼', coins: 20 },
+  { name: 'Hookah', icon: '🪔', coins: 50 },
+  { name: 'Desert Falcon', icon: '🦅', coins: 100 },
+  { name: 'Carthage Star', icon: '⭐', coins: 250 },
+  { name: 'Hannibal Crown', icon: '👑', coins: 500 },
+] as const
 
 const panelClass =
   'rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface)]'
 
 function ProfilePage({
   locale,
+  currentProfile,
+  posts,
   onLogout,
   onCloseSettings,
   onOpenStore,
@@ -74,8 +90,11 @@ function ProfilePage({
   onLocaleChange,
   onThemeChange,
   theme,
+  onAvatarUpdate,
 }: {
   locale: Locale
+  currentProfile: PublicProfile | null
+  posts: PostItem[]
   onLogout: () => void
   onCloseSettings?: () => void
   onOpenStore: () => void
@@ -110,19 +129,15 @@ function ProfilePage({
   onLocaleChange: (locale: Locale) => void
   onThemeChange: (theme: Theme) => void
   theme: Theme
+  onAvatarUpdate?: (newAvatarUrl: string) => void
 }) {
-  const [isOwner, setIsOwner] = useState(true)
+  const isOwner = true
   const [tab, setTab] = useState<ContentTab>('videos')
   const [profileTab, setProfileTab] = useState<ProfileTab>('posts')
   const [isFollowing, setIsFollowing] = useState(false)
   const [storyImage, setStoryImage] = useState<string | null>(null)
   const [isStoryOpen, setIsStoryOpen] = useState(false)
-  const [highlights, setHighlights] = useState<ProfileHighlight[]>(() =>
-    profileMockData.highlights.map((highlight, index) => ({
-      ...highlight,
-      id: `initial-${index}`,
-    })),
-  )
+  const [highlights, setHighlights] = useState<ProfileHighlight[]>([])
   const [isHighlightEditorOpen, setIsHighlightEditorOpen] = useState(false)
   const [highlightTitle, setHighlightTitle] = useState('')
   const [highlightImage, setHighlightImage] = useState('')
@@ -134,21 +149,102 @@ function ProfilePage({
   const [settingsSection, setSettingsSection] = useState<SettingsSection>(
     initialSettingsSection ?? 'preferences',
   )
-  const [localAvailableCoins, setLocalAvailableCoins] = useState(200)
+  const [localAvailableCoins, setLocalAvailableCoins] = useState(0)
   const availableCoins = externalAvailableCoins ?? localAvailableCoins
-  const [pendingCoins, setPendingCoins] = useState(35)
-  const [creatorPoolCoins, setCreatorPoolCoins] = useState(18420)
+  const [pendingCoins, setPendingCoins] = useState(0)
+  const [creatorPoolCoins, setCreatorPoolCoins] = useState(0)
   const [notice, setNotice] = useState('')
   const copy = getProfileCopy(locale)
   const boostLabel = locale === 'FR' ? 'Booster' : locale === 'AR' ? 'ترويج' : 'Boost'
+  const emptyPostsLabel = locale === 'FR'
+    ? 'Aucune publication pour le moment.'
+    : locale === 'AR'
+      ? 'لا توجد منشورات حاليًا.'
+      : 'No posts yet.'
   useBodyScrollLock(Boolean(isSettingsOpen || initialSettingsSection || isGiftOpen || isStoryOpen || isHighlightEditorOpen || activeHighlight || selectedPost))
   const isArabicText = (value: string) => /[\u0600-\u06FF]/.test(value)
   const storyInput = useRef<HTMLInputElement>(null)
-  const displayedPosts = profileMockData.posts.filter((post) =>
+  const avatarInput = useRef<HTMLInputElement>(null)
+  const [isUploadingAvatar, setIsUploadingAvatar] = useState(false)
+  const [avatarLoadFailed, setAvatarLoadFailed] = useState(false)
+
+  const getInitials = (nameOrUsername: string) => {
+    const parts = nameOrUsername.trim().split(/\s+/)
+    if (parts.length >= 2) {
+      return `${parts[0]?.[0] ?? ''}${parts[1]?.[0] ?? ''}`.toUpperCase()
+    }
+    return (nameOrUsername.slice(0, 2) || 'NX').toUpperCase()
+  }
+
+  const handleAvatarUpload = async (file?: File) => {
+    if (!file || !userId) return
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      setNotice(copy.profile.avatarTypeError)
+      return
+    }
+    if (file.size > 3 * 1024 * 1024) {
+      setNotice(copy.profile.avatarSizeError)
+      return
+    }
+    setIsUploadingAvatar(true)
+    setAvatarLoadFailed(false)
+    setNotice(copy.profile.uploadingAvatar)
+    try {
+      const fileExt = file.name.split('.').pop() ?? 'jpg'
+      const filePath = `${userId}/${Date.now()}.${fileExt}`
+      const { error: uploadError } = await supabase.storage
+        .from('avatars')
+        .upload(filePath, file, { upsert: true })
+      if (uploadError) throw uploadError
+
+      const { data: publicUrlData } = supabase.storage
+        .from('avatars')
+        .getPublicUrl(filePath)
+      const publicUrl = publicUrlData.publicUrl
+
+      const { error: updateError } = await supabase
+        .from('profiles')
+        .update({ avatar_url: publicUrl })
+        .eq('id', userId)
+      if (updateError) throw updateError
+
+      if (onAvatarUpdate) {
+        onAvatarUpdate(publicUrl)
+      }
+      setNotice(copy.profile.avatarUpdated)
+    } catch (error) {
+      console.error('Failed to upload avatar', error)
+      setNotice(error instanceof Error ? error.message : String(error))
+    } finally {
+      setIsUploadingAvatar(false)
+    }
+  }
+  const profilePosts: ProfilePost[] = posts
+    .filter((post) => post.author.id === currentProfile?.id)
+    .map((post) => ({
+      id: post.id,
+      type: post.mediaType,
+      image: post.mediaUrls[0] ?? '',
+      caption: post.caption,
+      likes: post.likesCount,
+      ...(post.viewsCount === undefined ? {} : { views: post.viewsCount }),
+    }))
+  const profileData = {
+    name: currentProfile?.fullName || currentProfile?.username || '',
+    username: currentProfile?.username ?? '',
+    bio: currentProfile?.bio ?? '',
+    wilaya: currentProfile?.wilaya ?? '',
+    followers: currentProfile?.followers ?? 0,
+    following: currentProfile?.following ?? 0,
+    avatar: currentProfile?.avatarUrl ?? '',
+    hasActiveStory: Boolean(storyImage),
+    posts: profilePosts,
+  }
+  const displayedPosts = profileData.posts.filter((post) =>
     tab === 'videos' ? post.type === 'video' : post.type === 'photo',
   )
-  const totalLikes = profileMockData.posts.reduce((total, post) => total + post.likes, 0)
-  const storyUrl = storyImage ?? profileMockData.posts[0].image
+  const totalLikes = profileData.posts.reduce((total, post) => total + post.likes, 0)
+  const storyUrl = storyImage ?? profileData.posts[0]?.image ?? profileData.avatar
   const visibleProfileTab: ProfileTab = isBusiness && isOwner ? profileTab : 'posts'
   const giftName = (name: string) => {
     const names: Record<string, string> = {
@@ -262,26 +358,6 @@ function ProfilePage({
                   {copy.nav.profile}
                 </h1>
               </div>
-              <div
-                aria-label={copy.profile.ownerView}
-                className="flex shrink-0 rounded-full border border-[var(--app-border)] bg-[var(--app-surface)] p-1"
-                role="group"
-              >
-                {([
-                  { key: 'ownerView', owner: true },
-                  { key: 'visitorView', owner: false },
-                ] as const).map(({ key, owner }) => (
-                  <button
-                    aria-pressed={isOwner === owner}
-                    className={`rounded-full px-3 py-2 text-[11px] font-semibold transition sm:px-4 sm:text-xs ${isOwner === owner ? 'bg-[#3B82F6] text-white' : 'text-[var(--app-muted)] hover:text-[var(--app-text)]'}`}
-                    key={key}
-                    onClick={() => setIsOwner(owner)}
-                    type="button"
-                  >
-                    {owner ? copy.profile.ownerView : copy.profile.visitorView}
-                  </button>
-                ))}
-              </div>
             </div>
 
             <section className={`${panelClass} min-w-0 w-full max-w-full overflow-x-clip p-3 sm:p-6`} dir="ltr">
@@ -290,28 +366,58 @@ function ProfilePage({
                   <div className="relative shrink-0">
                     <button
                       aria-label={
-                        profileMockData.hasActiveStory || storyImage
+                        profileData.hasActiveStory || storyImage
                           ? copy.profile.viewStory
                           : copy.profile.profilePhoto
                       }
-                      className={`rounded-full p-[3px] ${profileMockData.hasActiveStory || storyImage ? 'bg-gradient-to-tr from-[#3B82F6] via-blue-400 to-sky-300' : 'bg-[var(--app-border)]'}`}
-                      onClick={() =>
-                        (profileMockData.hasActiveStory || storyImage) &&
-                        setIsStoryOpen(true)
-                      }
+                      className={`group relative size-[92px] overflow-hidden rounded-full p-[3px] sm:size-[112px] ${profileData.hasActiveStory || storyImage ? 'bg-gradient-to-tr from-[#3B82F6] via-blue-400 to-sky-300' : 'bg-[var(--app-border)]'}`}
+                      onClick={() => {
+                        if (profileData.hasActiveStory || storyImage) {
+                          setIsStoryOpen(true)
+                        } else if (isOwner) {
+                          avatarInput.current?.click()
+                        }
+                      }}
                       type="button"
                     >
-                      <img
-                        alt={profileMockData.name}
-                        className="size-[92px] rounded-full border-[3px] border-[var(--app-surface)] object-cover sm:size-[112px]"
-                        src={profileMockData.avatar}
-                      />
+                      {profileData.avatar && !avatarLoadFailed ? (
+                        <img
+                          alt={profileData.name}
+                          className="size-full rounded-full border-[3px] border-[var(--app-surface)] object-cover"
+                          onError={() => setAvatarLoadFailed(true)}
+                          src={profileData.avatar}
+                        />
+                      ) : (
+                        <span className="grid size-full place-items-center rounded-full bg-[#3B82F6] text-lg font-bold text-white sm:text-2xl">
+                          {getInitials(profileData.name || profileData.username || 'User')}
+                        </span>
+                      )}
+                      {isOwner && (
+                        <span className="absolute inset-0 grid place-items-center bg-black/40 opacity-0 transition group-hover:opacity-100">
+                          <Camera className="text-white" size={24} />
+                        </span>
+                      )}
                     </button>
                     {isOwner && (
                       <>
                         <button
-                          aria-label={copy.profile.addStory}
+                          aria-label={copy.profile.changeAvatar ?? 'Change avatar'}
                           className="absolute bottom-0 right-0 grid size-8 place-items-center rounded-full border-[3px] border-[var(--app-surface)] bg-[#3B82F6] text-white transition hover:bg-blue-500"
+                          onClick={() => avatarInput.current?.click()}
+                          type="button"
+                        >
+                          <Camera size={15} strokeWidth={2.5} />
+                        </button>
+                        <input
+                          accept="image/jpeg,image/png,image/webp"
+                          className="sr-only"
+                          onChange={(event) => handleAvatarUpload(event.target.files?.[0])}
+                          ref={avatarInput}
+                          type="file"
+                        />
+                        <button
+                          aria-label={copy.profile.addStory}
+                          className="absolute bottom-0 left-0 grid size-8 place-items-center rounded-full border-[3px] border-[var(--app-surface)] bg-emerald-600 text-white transition hover:bg-emerald-500"
                           onClick={() => storyInput.current?.click()}
                           type="button"
                         >
@@ -332,7 +438,7 @@ function ProfilePage({
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center justify-start gap-x-2 gap-y-1 text-left">
                     <h2 className="text-left text-xl font-bold sm:text-2xl" dir="ltr">
-                      {profileMockData.name}
+                      {profileData.name}
                     </h2>
                     {isVerified && (
                       <span
@@ -355,33 +461,31 @@ function ProfilePage({
                     )}
                   </div>
                   <p className="mt-1 text-left text-sm text-[var(--app-muted)]" dir="ltr">
-                    @{profileMockData.username}
+                    @{profileData.username}
                   </p>
 
                   <div className="mt-5 grid grid-cols-4 gap-3 border-y border-[var(--app-border)] py-4 sm:mt-6 sm:max-w-[560px] sm:gap-8">
                     <Stat
                       label={copy.profile.posts}
-                      value={profileMockData.posts.length.toString()}
+                      value={profileData.posts.length.toString()}
                     />
                     <Stat
                       label={copy.profile.followers}
-                      value={(
-                        profileMockData.followers + (isFollowing ? 1 : 0)
-                      ).toLocaleString()}
+                      value={profileData.followers.toLocaleString()}
                     />
                     <Stat
                       label={copy.profile.following}
-                      value={profileMockData.following.toLocaleString()}
+                      value={profileData.following.toLocaleString()}
                     />
                     <Stat label={copy.profile.likes} value={totalLikes.toLocaleString()} />
                   </div>
 
-                  <p className="mt-4 break-words text-left text-sm leading-6 [overflow-wrap:anywhere]" dir={isArabicText(profileMockData.bio) ? 'rtl' : 'ltr'}>
-                    {profileMockData.bio}
+                  <p className="mt-4 break-words text-left text-sm leading-6 [overflow-wrap:anywhere]" dir={isArabicText(profileData.bio) ? 'rtl' : 'ltr'}>
+                    {profileData.bio}
                   </p>
                   <p className="mt-2 flex items-center justify-center gap-1.5 text-xs text-[var(--app-muted)] sm:justify-start">
                     <MapPin size={14} />
-                    <span dir="ltr">{profileMockData.wilaya}</span>
+                    <span dir="ltr">{profileData.wilaya}</span>
                   </p>
 
                   <div className="mt-5 flex flex-wrap justify-center gap-2 sm:justify-start">
@@ -525,7 +629,7 @@ function ProfilePage({
                   <div className="mb-4 flex items-center justify-between gap-2">
                     <h3 className="text-base font-bold">{copy.profile.yourPosts}</h3>
                     <span className="shrink-0 text-xs text-[var(--app-muted)]">
-                      {copy.profile.postCount.replace('{count}', profileMockData.posts.length.toString())}
+                      {copy.profile.postCount.replace('{count}', profileData.posts.length.toString())}
                     </span>
                   </div>
                   <div
@@ -563,7 +667,7 @@ function ProfilePage({
                         boostLabel={boostLabel}
                         viewsLabel={copy.profile.views}
                         onBoost={() => {
-                          if (onOpenBoost) onOpenBoost(`profile-${post.id}`)
+                          if (onOpenBoost) onOpenBoost(post.id)
                           else {
                             openSettings('coins')
                             setNotice(copy.profile.chooseVideo)
@@ -574,6 +678,7 @@ function ProfilePage({
                       />
                     ))}
                   </div>
+                  {!displayedPosts.length && <p className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] px-4 py-10 text-center text-sm text-[var(--app-muted)]">{emptyPostsLabel}</p>}
                 </>
               ) : isOwner && isBusiness ? (
                 <div className="min-w-0 w-full h-auto overflow-visible">
@@ -600,10 +705,11 @@ function ProfilePage({
         <SettingsModal
           availableCoins={availableCoins}
           creatorPoolCoins={creatorPoolCoins}
+          posts={posts.filter((post) => post.author.id === userId)}
           initialSection={initialSettingsSection ?? settingsSection}
           locale={locale}
           totalLikes={totalLikes}
-          followers={profileMockData.followers + (isFollowing ? 1 : 0)}
+          followers={profileData.followers}
           businessActive={isBusiness}
           requireVerifiedForRewards={requireVerifiedForRewards}
           onRequireVerifiedForRewardsChange={onRequireVerifiedForRewardsChange}
@@ -654,7 +760,7 @@ function ProfilePage({
             onClick={(event) => event.stopPropagation()}
           >
             <img
-              alt={`${profileMockData.name}'s story`}
+              alt={`${profileData.name}'s story`}
               className="absolute inset-0 size-full object-cover"
               src={storyUrl}
             />
@@ -669,10 +775,10 @@ function ProfilePage({
                 <img
                   alt=""
                   className="size-9 rounded-full border border-white/60 object-cover"
-                  src={profileMockData.avatar}
+                  src={profileData.avatar}
                 />
                 <span className="text-sm font-semibold">
-                  {profileMockData.username}
+                  {profileData.username}
                 </span>
                 <span className="text-xs text-white/75">{copy.profile.storyTime}</span>
               </div>
@@ -772,7 +878,7 @@ function ProfilePage({
               {copy.highlights.samples}
             </p>
             <div className="mt-3 grid grid-cols-3 gap-2">
-              {profileMockData.posts.slice(0, 3).map((post) => (
+              {profileData.posts.slice(0, 3).map((post) => (
                 <button
                   aria-pressed={highlightImage === post.image}
                   className={`aspect-square overflow-hidden rounded-lg border-2 ${highlightImage === post.image ? 'border-[#3B82F6]' : 'border-transparent'}`}
@@ -842,10 +948,10 @@ function ProfilePage({
                   <img
                     alt=""
                     className="size-9 rounded-full object-cover"
-                    src={profileMockData.avatar}
+                    src={profileData.avatar}
                   />
                   <span className="text-sm font-semibold">
-                    {profileMockData.username}
+                    {profileData.username}
                   </span>
                 </div>
                 <button
